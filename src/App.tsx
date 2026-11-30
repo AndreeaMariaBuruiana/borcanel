@@ -9,13 +9,13 @@ import { InsertCoin } from './ui/InsertCoin'
 import { Inventory } from './ui/Inventory'
 import { JarDetail } from './ui/JarDetail'
 import { JarEditor } from './ui/JarEditor'
-import { Coin } from './ui/pixel'
+import { Icon } from './ui/icons'
 import { Quests } from './ui/Quests'
 import { Settings } from './ui/Settings'
 import { play } from './ui/sound'
 import './App.css'
 
-/** 1 nivel = 500 lei în Economii. */
+/** 1 nivel = 500 lei în Savings. */
 const LEVEL_SIZE = 50000
 
 export default function App() {
@@ -28,7 +28,11 @@ export default function App() {
 
   const [state, update, replace] = useAppState(today)
   const statuses = useMemo(() => allStatuses(state, today), [state, today])
-  const [stack, setStack] = useState<Route[]>([{ name: 'home' }])
+  // ?r=coin deschide direct un ecran (util pentru un Shortcut pe iPhone)
+  const [stack, setStack] = useState<Route[]>(() => {
+    const r = new URLSearchParams(location.search).get('r')
+    return r && ['card', 'cash', 'quests', 'coin', 'settings'].includes(r) ? [{ name: 'home' }, { name: r } as Route] : [{ name: 'home' }]
+  })
   const route = stack[stack.length - 1]
   const [rain, setRain] = useState<number | null>(null)
   const [celebrate, setCelebrate] = useState(false)
@@ -63,10 +67,10 @@ export default function App() {
             <span className="hud-name">{state.settings.playerName}</span>
             <span className="hud-lvl">LVL {level}</span>
           </button>
-          <div className="hud-xp" title={`${Math.round(xp * 100)}% până la nivelul ${level + 1}`}>
+          <div className="hud-xp" title={`${Math.round(xp * 100)}% to level ${level + 1}`}>
             <span style={{ width: `${xp * 100}%` }} />
           </div>
-          <div className="hud-coins"><Coin scale={2} /> {formatLei(savings)}</div>
+          <div className="hud-coins"><Icon name="coin" size={18} /> {formatLei(savings)}</div>
         </header>
 
         <main>
@@ -82,15 +86,15 @@ export default function App() {
 
         <nav className="dock">
           {([
-            ['home', '⌂', 'ACASĂ'],
-            ['card', '▤', 'CARD'],
-            ['coin', '●', 'COIN'],
-            ['quests', '⚑', 'QUESTS'],
-            ['settings', '⚙', 'OPȚIUNI'],
+            ['home', 'house', 'HOME'],
+            ['card', 'card', 'CARD'],
+            ['coin', 'coin', 'COIN'],
+            ['quests', 'flag', 'QUESTS'],
+            ['settings', 'gear', 'OPTIONS'],
           ] as const).map(([name, icon, label]) => (
             <button key={name} className={`${route.name === name ? 'on' : ''} ${name === 'coin' ? 'dock-coin' : ''}`}
               onClick={() => { sound(name === 'coin' ? 'coin' : 'click'); go({ name } as Route) }}>
-              <span className="dock-icon">{icon}</span>
+              <span className="dock-icon"><Icon name={icon} size={name === 'coin' ? 30 : 26} /></span>
               <span className="dock-label">{label}</span>
             </button>
           ))}
@@ -99,7 +103,7 @@ export default function App() {
         {rain !== null && (
           <div className="coin-rain" aria-live="polite">
             {Array.from({ length: 24 }, (_, i) => (
-              <span key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 8) * 0.09}s` }}><Coin scale={3} /></span>
+              <span key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 8) * 0.09}s` }}><Icon name="coin" size={28} /></span>
             ))}
             <div className="rain-amount">+{formatLei(rain)}</div>
           </div>

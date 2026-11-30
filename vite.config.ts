@@ -12,8 +12,8 @@ export default defineConfig({
       manifest: {
         name: 'Borcănel',
         short_name: 'Borcănel',
-        description: 'Fiecare leu care intră, împărțit pe borcane.',
-        lang: 'ro',
+        description: 'Every leu you earn, split into jars.',
+        lang: 'en',
         display: 'standalone',
         orientation: 'portrait',
         start_url: './',

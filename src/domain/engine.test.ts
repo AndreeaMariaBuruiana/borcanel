@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { countPaydays, nextOccurrence, prevOccurrence } from './dates'
 import {
-  accountTotals, allStatuses, averageNeedPerPaycheck, jarBalances, jarStatus, partsProgress,
+  accountTotals, allStatuses, monthFlow, averageNeedPerPaycheck, jarBalances, jarStatus, partsProgress,
   planAllocation, planToAllocations, splitProportional,
 } from './engine'
 import { lei } from './money'
 import type { AppState, Jar, Transaction } from './types'
 
-const base = { color: '#ffcd75', currency: 'RON' as const, emoji: '', createdAt: '2026-11-01' }
+const base = { color: '#ffcd75', currency: 'RON' as const, icon: 'jar', createdAt: '2026-11-01' }
 const savings: Jar = { ...base, id: 'eco', name: 'Economii', kind: 'free', amount: 0, priority: 'flexible' }
 const claude: Jar = { ...base, id: 'claude', name: 'Claude', kind: 'bill', amount: lei(120), recurrence: { kind: 'monthly', dayOfMonth: 28 }, priority: 'essential' }
 const trip: Jar = { ...base, id: 'trip', name: 'Trip Viena', kind: 'goal', amount: lei(1000), recurrence: { kind: 'once', date: '2027-01-25' }, priority: 'flexible' }
@@ -17,7 +17,7 @@ const WEEKDAYS = [1, 2, 3, 4, 5]
 
 function state(jars: Jar[], transactions: Transaction[] = [], paydays = WEEKLY_MON): AppState {
   return {
-    version: 2,
+    version: 3,
     settings: { playerName: 'Eu', paydays, eurRate: 5, surplusJarId: 'eco', sound: false },
     jars: [savings, ...jars],
     transactions,
@@ -156,5 +156,72 @@ describe('cash și card', () => {
     const b = jarBalances(txs)
     expect(b.get('eco')).toEqual({ cash: lei(150), card: lei(150), total: lei(300) })
     expect(accountTotals(b)).toEqual({ cash: lei(150), card: lei(150), total: lei(300) })
+  })
+})
+
+describe('bugete care se golesc', () => {
+  const food: Jar = {
+    ...base, id: 'food', name: 'Food', kind: 'budget', funding: 'own', amount: lei(1000),
+    recurrence: { kind: 'monthly', dayOfMonth: 5 }, priority: 'important',
+  }
+
+  it('venit propriu: până la refill cere „a intrat?”, iar încasările nu-l alimentează', () => {
+    const s = state([food])
+    const st = jarStatus(food, s, '2026-12-08')
+    expect(st.budget?.refillPending).toBe(true)
+    expect(st.ideal).toBe(0)
+    expect(st.dueDate).toBe('2027-01-05')
+  })
+
+  it('venit propriu: după refill, bara scade cu fiecare cheltuială', () => {
+    const s = state([food], [
+      { id: 'r', type: 'income', refill: true, account: 'card', date: '2026-12-05', amount: lei(1000), allocations: [{ jarId: 'food', amount: lei(1000) }] },
+      { id: 'a', type: 'spend', account: 'card', date: '2026-12-06', jarId: 'food', amount: lei(150) },
+      { id: 'b', type: 'spend', account: 'cash', date: '2026-12-07', jarId: 'food', amount: lei(100) },
+    ])
+    const st = jarStatus(food, s, '2026-12-08')
+    expect(st.budget).toMatchObject({ refillPending: false, spent: lei(250), left: lei(750) })
+    expect(st.progress).toBe(0.75)
+  })
+
+  it('buget săptămânal din încasări: „left” = suma propusă minus ce ai cheltuit săptămâna asta', () => {
+    const fun: Jar = { ...base, id: 'fun', name: 'Fun', kind: 'budget', amount: lei(300), recurrence: { kind: 'weekly', weekday: 1 }, priority: 'important' }
+    const s = state([fun], [
+      { id: 'i', type: 'income', account: 'card', date: '2026-11-30', amount: lei(100), allocations: [{ jarId: 'fun', amount: lei(60) }] },
+      { id: 'x', type: 'spend', account: 'card', date: '2026-12-01', jarId: 'fun', amount: lei(45) },
+      { id: 'old', type: 'spend', account: 'card', date: '2026-11-25', jarId: 'fun', amount: lei(999) }, // săptămâna trecută
+    ], WEEKDAYS)
+    const st = jarStatus(fun, s, '2026-12-02')
+    expect(st.budget).toMatchObject({ spent: lei(45), left: lei(255) })
+    expect(st.progress).toBe(0.85)
+    expect(st.ideal).toBe(lei(80)) // 240 rămași de alimentat / 3 încasări (mi, j, v)
+  })
+})
+
+describe('obiective cu sau fără dată', () => {
+  it('fără dată: primește suma fixă pe încasare până atinge ținta', () => {
+    const laptop: Jar = { ...base, id: 'lap', name: 'Laptop', kind: 'goal', amount: lei(3000), perPaycheck: lei(50), priority: 'flexible' }
+    expect(jarStatus(laptop, state([laptop]), '2026-11-30').ideal).toBe(lei(50))
+    const almost = state([laptop], [{ id: 'a', type: 'adjust', account: 'card', date: '2026-11-01', jarId: 'lap', amount: lei(2980) }])
+    expect(jarStatus(laptop, almost, '2026-11-30').ideal).toBe(lei(20))
+  })
+
+  it('tripul apare la împărțire, după facturi', () => {
+    const s = state([claude, trip], [funded, paidNov])
+    const plan = planAllocation(lei(20), allStatuses(s, '2026-11-30'), s.settings)
+    const by = Object.fromEntries(plan.lines.map((l) => [l.jarId, l]))
+    expect(by.claude.amount).toBe(lei(20))
+    expect(by.trip).toMatchObject({ amount: 0, ideal: lei(125) })
+  })
+})
+
+describe('IN / OUT pe lună', () => {
+  it('adună încasările și cheltuielile din luna curentă', () => {
+    const txs: Transaction[] = [
+      { id: '1', type: 'income', account: 'card', date: '2026-12-01', amount: lei(500), allocations: [] },
+      { id: '2', type: 'spend', account: 'card', date: '2026-12-02', jarId: 'x', amount: lei(120) },
+      { id: '3', type: 'income', account: 'card', date: '2026-11-30', amount: lei(999), allocations: [] },
+    ]
+    expect(monthFlow(txs, '2026-12-15')).toEqual({ income: lei(500), outcome: lei(120) })
   })
 })

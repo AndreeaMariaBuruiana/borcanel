@@ -1,11 +1,18 @@
 import { useMemo, useState } from 'react'
+import { daysBetween } from '../domain/dates'
 import { planAllocation, planToAllocations } from '../domain/engine'
 import { formatMoney, parseAmount, perLeu, toLei } from '../domain/money'
 import { newId } from '../domain/store'
-import type { Account, Currency } from '../domain/types'
-import { Money, Panel, ScreenTitle, Toggle } from './common'
+import type { Account, Currency, Priority } from '../domain/types'
+import { ACCOUNT_OPTIONS, Money, Panel, ScreenTitle, Toggle } from './common'
 import { useApp } from './ctx'
-import { Coin } from './pixel'
+import { Icon } from './icons'
+
+const TIERS: { p: Priority; title: string; icon: string }[] = [
+  { p: 'essential', title: 'BILLS FIRST', icon: 'sword' },
+  { p: 'important', title: 'BUDGETS', icon: 'coin' },
+  { p: 'flexible', title: 'QUESTS & GOALS', icon: 'flag' },
+]
 
 export function InsertCoin({ onDone }: { onDone: (amountLei: number) => void }) {
   const { state, statuses, today, update, sound } = useApp()
@@ -18,8 +25,9 @@ export function InsertCoin({ onDone }: { onDone: (amountLei: number) => void }) 
   const original = parseAmount(raw)
   const amount = toLei(original, currency, state.settings)
   const plan = useMemo(() => planAllocation(amount, statuses, state.settings), [amount, statuses, state.settings])
-  const jar = (id: string) => state.jars.find((j) => j.id === id)
-  const lines = [...plan.lines].filter((l) => l.amount > 0).sort((a, b) => b.amount - a.amount)
+  const status = (id: string) => statuses.find((s) => s.jar.id === id)
+  const surplusJar = state.jars.find((j) => j.id === state.settings.surplusJarId)
+  const nonSurplus = plan.lines.filter((l) => l.ideal > 0)
 
   const confirm = () => {
     if (amount <= 0) return
@@ -37,50 +45,75 @@ export function InsertCoin({ onDone }: { onDone: (amountLei: number) => void }) 
 
   return (
     <div className="screen">
-      <ScreenTitle>INSERT COIN</ScreenTitle>
+      <ScreenTitle icon="coin">INSERT COIN</ScreenTitle>
 
       <Panel className="coin-input">
         <div className="coin-row">
-          <Coin scale={4} />
+          <Icon name="coin" size={36} />
           <input className="big-input" inputMode="decimal" autoFocus placeholder="0" value={raw}
-            onChange={(e) => setRaw(e.target.value)} aria-label="Sumă încasată" />
+            onChange={(e) => setRaw(e.target.value)} aria-label="Amount received" />
           <span className="unit">{currency === 'EUR' ? '€' : 'LEI'}</span>
         </div>
-        {currency === 'EUR' && original > 0 && <p className="muted center">= {formatMoney(amount)} (curs {state.settings.eurRate})</p>}
+        {currency === 'EUR' && original > 0 && <p className="muted center">= {formatMoney(amount)} (rate {state.settings.eurRate})</p>}
         <div className="toggles">
-          <Toggle value={account} onChange={setAccount} options={[{ v: 'card', label: '💳 CARD' }, { v: 'cash', label: '💵 CASH' }]} />
+          <Toggle value={account} onChange={setAccount} options={ACCOUNT_OPTIONS} />
           <Toggle value={currency} onChange={setCurrency} options={[{ v: 'RON', label: 'LEI' }, { v: 'EUR', label: 'EUR' }]} />
         </div>
         <div className="toggles">
-          <input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value || today)} aria-label="Data" />
-          <input placeholder="notă (opțional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value || today)} aria-label="Date" />
+          <input placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
         </div>
       </Panel>
 
       {amount > 0 && (
-        <Panel title="UNDE MERGE FIECARE LEU">
+        <Panel title="WHERE EVERY LEU GOES">
           <div className="leu-strip" aria-hidden>
-            {lines.map((l) => <span key={l.jarId} style={{ flexGrow: l.amount, background: jar(l.jarId)?.color }} />)}
+            {plan.lines.filter((l) => l.amount > 0).map((l) => <span key={l.jarId} style={{ flexGrow: l.amount, background: status(l.jarId)?.jar.color ?? surplusJar?.color }} />)}
           </div>
-          {lines.map((l) => {
-            const j = jar(l.jarId)
+
+          {TIERS.map((tier) => {
+            const lines = nonSurplus.filter((l) => status(l.jarId)?.jar.priority === tier.p)
+            if (lines.length === 0) return null
             return (
-              <div key={l.jarId} className="alloc-row">
-                <span className="swatch" style={{ background: j?.color }} />
-                <span className="grow">{j?.emoji} {j?.name}</span>
-                <span className="per-leu">{perLeu(l.amount, amount)} bani/leu</span>
-                <Money v={l.amount} className="gold" />
+              <div key={tier.p} className="tier">
+                <div className="tier-title"><Icon name={tier.icon} size={14} /> {tier.title}</div>
+                {lines.map((l) => {
+                  const s = status(l.jarId)!
+                  const short = l.amount < l.ideal
+                  return (
+                    <div key={l.jarId} className={`alloc-row ${l.amount === 0 ? 'skipped' : ''}`}>
+                      <Icon name={s.jar.icon} size={22} />
+                      <span className="grow">
+                        {s.jar.name}
+                        <span className="muted small"> · {s.dueDate ? `${daysBetween(today, s.dueDate)}d left` : 'no deadline'}</span>
+                      </span>
+                      <span className="per-leu">{perLeu(l.amount, amount)}b/leu</span>
+                      <span className="alloc-amt">
+                        <Money v={l.amount} className={short ? 'warn' : 'gold'} />
+                        {short && <span className="muted small">of <Money v={l.ideal} /></span>}
+                      </span>
+                    </div>
+                  )
+                })}
               </div>
             )
           })}
-          {plan.shortfall > 0 && (
-            <p className="warn">⚠ Încasare mai mică decât trebuia: lipsesc {formatMoney(plan.shortfall)}. Am acoperit întâi facturile. Restul se recuperează din următoarele încasări.</p>
+
+          {plan.surplus > 0 && surplusJar && (
+            <div className="alloc-row bonus">
+              <Icon name={surplusJar.icon} size={22} />
+              <span className="grow">★ BONUS → {surplusJar.name}</span>
+              <span className="per-leu">{perLeu(plan.surplus, amount)}b/leu</span>
+              <Money v={plan.surplus} className="good" />
+            </div>
           )}
-          {plan.surplus > 0 && <p className="good">★ BONUS: {formatMoney(plan.surplus)} merg la Economii!</p>}
+          {plan.shortfall > 0 && (
+            <p className="warn">Short paycheck: {formatMoney(plan.shortfall)} missing. Bills got paid first; the jars that got less will catch up on your next paychecks.</p>
+          )}
         </Panel>
       )}
 
-      <button className="btn btn-go btn-big" disabled={amount <= 0} onClick={confirm}>▶ ÎMPARTE ÎN BORCANE</button>
+      <button className="btn btn-go btn-big" disabled={amount <= 0} onClick={confirm}>▶ SPLIT INTO JARS</button>
     </div>
   )
 }

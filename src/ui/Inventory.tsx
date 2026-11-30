@@ -6,7 +6,7 @@ import { actions } from '../domain/store'
 import type { Account } from '../domain/types'
 import { daysLeftLabel, Dialog, Money, Panel, ScreenTitle } from './common'
 import { useApp } from './ctx'
-import { CardIcon, CashIcon, JarSprite } from './pixel'
+import { Icon, JarWithIcon } from './icons'
 
 const KIND_ORDER = { free: 0, bill: 1, budget: 2, goal: 3 } as const
 
@@ -21,29 +21,29 @@ export function Inventory({ account }: { account: Account }) {
 
   return (
     <div className="screen">
-      <ScreenTitle>{account === 'card' ? 'INVENTAR · CARD' : 'INVENTAR · CASH'}</ScreenTitle>
+      <ScreenTitle icon={account}>{account === 'card' ? 'INVENTORY · CARD' : 'INVENTORY · CASH'}</ScreenTitle>
 
       <Panel className="inv-total">
-        {account === 'card' ? <CardIcon scale={5} /> : <CashIcon scale={5} />}
+        <Icon name={account} size={56} />
         <div>
-          <div className="label">TOTAL {account === 'card' ? 'PE CARD' : 'CASH'}</div>
+          <div className="label">TOTAL {account === 'card' ? 'ON CARD' : 'IN CASH'}</div>
           <Money v={totals[account]} className="big gold" />
         </div>
       </Panel>
 
       {account === 'cash' && (
-        <button className="btn" disabled={totals.cash <= 0} onClick={() => setDeposit(true)}>⇄ DEPUN CASH PE CARD</button>
+        <button className="btn" disabled={totals.cash <= 0} onClick={() => setDeposit(true)}>⇄ DEPOSIT CASH TO CARD</button>
       )}
 
       <div className="inv-grid">
         {jars.map((s) => <JarTile key={s.jar.id} s={s} account={account} today={today} onClick={() => go({ name: 'jar', id: s.jar.id })} />)}
         {account === 'card' && (
-          <button className="slot slot-empty" onClick={() => { sound('click'); go({ name: 'edit' }) }} aria-label="Borcan nou">
+          <button className="slot slot-empty" onClick={() => { sound('click'); go({ name: 'edit' }) }} aria-label="New jar">
             <span>+</span>
-            <small>BORCAN NOU</small>
+            <small>NEW JAR</small>
           </button>
         )}
-        {account === 'cash' && jars.length === 0 && <p className="muted">N-ai bani cash în borcane. Când încasezi cash, alege „CASH” la INSERT COIN.</p>}
+        {account === 'cash' && jars.length === 0 && <p className="muted">No cash in your jars. When you get paid in cash, pick CASH on the Insert Coin screen.</p>}
       </div>
 
       {deposit && (
@@ -64,16 +64,21 @@ export function Inventory({ account }: { account: Account }) {
 function JarTile({ s, account, today, onClick }: { s: JarStatus; account: Account; today: string; onClick: () => void }) {
   const days = s.dueDate ? daysBetween(today, s.dueDate) : null
   let tag = ''
+  let alert = false
   if (s.jar.kind === 'free') tag = 'SURPLUS'
-  else if (s.target === 0) tag = 'SETEAZĂ'
-  else if (s.jar.kind === 'budget') tag = 'BUGET'
-  else if (days !== null) tag = daysLeftLabel(s.overdue ? -1 : days)
+  else if (s.target === 0) { tag = 'SET ME'; alert = true }
+  else if (s.budget?.refillPending) { tag = 'REFILL?'; alert = true }
+  else if (s.budget) tag = s.budget.left < 0 ? 'OVER!' : `${Math.round(s.progress * 100)}% LEFT`
+  else if (days !== null) { tag = daysLeftLabel(s.overdue ? -1 : days); alert = s.overdue }
+  else if (s.jar.kind === 'goal') tag = `${Math.round(s.progress * 100)}%`
+  const overdue = s.overdue && s.remaining > 0
+  const fill = s.jar.kind === 'free' ? (s.target > 0 ? s.progress : Math.min(1, s.balance.total / 500000 + 0.1)) : s.progress
   return (
-    <button className={`slot ${s.overdue && s.remaining > 0 ? 'slot-alert' : ''}`} onClick={onClick}>
-      <JarSprite fill={s.jar.kind === 'free' ? Math.min(1, s.balance.total / 500000 + 0.1) : s.progress} color={s.jar.color} scale={4} overdue={s.overdue && s.remaining > 0} />
-      <span className="slot-name">{s.jar.emoji} {s.jar.name}</span>
+    <button className={`slot ${overdue ? 'slot-alert' : ''}`} onClick={onClick}>
+      <JarWithIcon fill={fill} color={s.jar.color} icon={s.jar.icon} scale={4} overdue={overdue} />
+      <span className="slot-name">{s.jar.name}</span>
       <Money v={s.balance[account]} className="slot-money" />
-      {tag && <span className={`tag ${tag === 'RESTANT' || tag === 'SETEAZĂ' ? 'red' : ''}`}>{tag}</span>}
+      {tag && <span className={`tag ${alert ? 'red' : ''}`}>{tag}</span>}
     </button>
   )
 }
@@ -84,18 +89,18 @@ function DepositDialog({ options, onClose, onConfirm }: { options: JarStatus[]; 
   const [amount, setAmount] = useState('')
   const value = parseAmount(amount)
   return (
-    <Dialog title="DEPUN PE CARD" onClose={onClose}>
-      <label className="field">Din borcanul
+    <Dialog title="DEPOSIT TO CARD" onClose={onClose}>
+      <label className="field">From jar
         <select value={jarId} onChange={(e) => setJarId(e.target.value)}>
           {options.map((o) => <option key={o.jar.id} value={o.jar.id}>{o.jar.name} ({(o.balance.cash / 100).toFixed(2)} lei cash)</option>)}
         </select>
       </label>
-      <label className="field">Sumă (lei)
+      <label className="field">Amount (lei)
         <input inputMode="decimal" value={amount} placeholder={(max / 100).toFixed(2)} onChange={(e) => setAmount(e.target.value)} />
       </label>
       <div className="dialog-actions">
-        <button className="btn btn-ghost" onClick={onClose}>ÎNAPOI</button>
-        <button className="btn btn-go" disabled={value <= 0 || value > max} onClick={() => onConfirm(jarId, value)}>DEPUN</button>
+        <button className="btn btn-ghost" onClick={onClose}>BACK</button>
+        <button className="btn btn-go" disabled={value <= 0 || value > max} onClick={() => onConfirm(jarId, value)}>DEPOSIT</button>
       </div>
     </Dialog>
   )

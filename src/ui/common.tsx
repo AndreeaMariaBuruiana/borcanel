@@ -2,22 +2,26 @@ import type { ReactNode } from 'react'
 import { formatMoney } from '../domain/money'
 import type { Bani, Currency, ISODate, Recurrence } from '../domain/types'
 import { useApp } from './ctx'
+import { Icon } from './icons'
 
-export function Panel({ title, children, className = '', onClick }: { title?: ReactNode; children: ReactNode; className?: string; onClick?: () => void }) {
+export function Panel({ title, icon, children, className = '', onClick }: {
+  title?: ReactNode; icon?: string; children: ReactNode; className?: string; onClick?: () => void
+}) {
   const Tag = onClick ? 'button' : 'div'
   return (
     <Tag className={`panel ${onClick ? 'tap' : ''} ${className}`} onClick={onClick}>
-      {title && <div className="panel-title">{title}</div>}
+      {title && <div className="panel-title">{icon && <Icon name={icon} size={16} />}{title}</div>}
       {children}
     </Tag>
   )
 }
 
-export function ScreenTitle({ children, onBack }: { children: ReactNode; onBack?: () => void }) {
+export function ScreenTitle({ children, icon, onBack }: { children: ReactNode; icon?: string; onBack?: () => void }) {
   const { back, sound } = useApp()
   return (
     <header className="screen-title">
-      <button className="btn btn-sm" onClick={() => { sound('click'); (onBack ?? back)() }} aria-label="Înapoi">◀</button>
+      <button className="btn btn-sm" onClick={() => { sound('click'); (onBack ?? back)() }} aria-label="Back">◀</button>
+      {icon && <Icon name={icon} size={28} />}
       <h1>{children}</h1>
     </header>
   )
@@ -27,7 +31,7 @@ export function Money({ v, currency = 'RON', className = '' }: { v: Bani; curren
   return <span className={`money ${v < 0 ? 'neg' : ''} ${className}`}>{formatMoney(v, currency)}</span>
 }
 
-/** Modal în stil „cutie de dialog” RPG. */
+/** Fereastră în stil „cutie de dialog” RPG. */
 export function Dialog({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
   return (
     <div className="dialog-backdrop" onClick={onClose}>
@@ -39,7 +43,7 @@ export function Dialog({ title, children, onClose }: { title: string; children: 
   )
 }
 
-/** Comutator de tip arcade (CARD | CASH, LEI | EUR …). */
+/** Comutator arcade (CARD | CASH, LEI | EUR …). */
 export function Toggle<T extends string>({ value, options, onChange }: { value: T; options: { v: T; label: ReactNode }[]; onChange: (v: T) => void }) {
   const { sound } = useApp()
   return (
@@ -53,28 +57,35 @@ export function Toggle<T extends string>({ value, options, onChange }: { value: 
   )
 }
 
-const MONTHS = ['ian', 'feb', 'mar', 'apr', 'mai', 'iun', 'iul', 'aug', 'sep', 'oct', 'noi', 'dec']
-export const WEEKDAYS_SHORT = ['D', 'L', 'Ma', 'Mi', 'J', 'V', 'S']
-export const WEEKDAYS_LONG = ['duminică', 'luni', 'marți', 'miercuri', 'joi', 'vineri', 'sâmbătă']
+export const ACCOUNT_OPTIONS = [
+  { v: 'card' as const, label: <><Icon name="card" size={14} /> CARD</> },
+  { v: 'cash' as const, label: <><Icon name="cash" size={14} /> CASH</> },
+]
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+export const WEEKDAYS_SHORT = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
+export const WEEKDAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
 export function fmtDate(d: ISODate) {
   const [y, m, day] = d.split('-').map(Number)
-  return `${day} ${MONTHS[m - 1]}${y !== new Date().getFullYear() ? ` ${y}` : ''}`
+  return `${MONTHS[m - 1]} ${day}${y !== new Date().getFullYear() ? `, ${y}` : ''}`
 }
 
+const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}`
+
 export function describeRecurrence(r?: Recurrence) {
-  if (!r) return ''
+  if (!r) return 'no deadline'
   switch (r.kind) {
-    case 'monthly': return `lunar, pe ${r.dayOfMonth}`
-    case 'weekly': return `săptămânal, ${WEEKDAYS_LONG[r.weekday]}`
-    case 'yearly': return `anual, ${r.day} ${MONTHS[r.month - 1]}`
-    case 'once': return `până pe ${fmtDate(r.date)}`
+    case 'monthly': return `monthly, on the ${ordinal(r.dayOfMonth)}`
+    case 'weekly': return `weekly, ${WEEKDAYS_LONG[r.weekday]}`
+    case 'yearly': return `yearly, ${MONTHS[r.month - 1]} ${r.day}`
+    case 'once': return `by ${fmtDate(r.date)}`
   }
 }
 
 export function daysLeftLabel(days: number) {
-  if (days < 0) return 'RESTANT'
-  if (days === 0) return 'AZI'
-  if (days === 1) return 'MÂINE'
-  return `${days} ZILE`
+  if (days < 0) return 'OVERDUE'
+  if (days === 0) return 'TODAY'
+  if (days === 1) return 'TOMORROW'
+  return `${days} DAYS`
 }

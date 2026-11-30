@@ -30,18 +30,30 @@ export interface JarPart {
   amount: Bani
 }
 
+/**
+ * paychecks – se alimentează din încasările tale, împărțite automat (implicit).
+ * own       – are venitul lui separat, în ziua X (ex. banii de mâncare primiți lunar):
+ *             borcanul se umple la „refill” și se golește pe măsură ce cheltui.
+ */
+export type Funding = 'paychecks' | 'own'
+
 export interface Jar {
   id: string
   name: string
-  emoji: string
+  /** cheia unei iconițe pixel-art (vezi ui/icons.tsx) */
+  icon: string
   color: string
   kind: JarKind
   currency: Currency
-  /** bill/budget: suma pe ciclu; goal: ținta totală (= suma părților, dacă are); în `currency` */
+  /** bill/budget: suma pe ciclu; goal: ținta totală (= suma părților, dacă are); free: țintă opțională (0 = fără); în `currency` */
   amount: Bani
   parts?: JarPart[]
   recurrence?: Recurrence
   priority: Priority
+  /** doar pentru budget; implicit 'paychecks' */
+  funding?: Funding
+  /** goal fără dată țintă: cât primește din fiecare încasare până atinge ținta */
+  perPaycheck?: Bani
   createdAt: ISODate
   archived?: boolean
 }
@@ -57,6 +69,8 @@ export type Transaction =
   | {
       id: string; type: 'income'; date: ISODate; account: Account; amount: Bani; allocations: Allocation[]
       note?: string; original?: { currency: Currency; amount: Bani }
+      /** venit dedicat unui singur borcan (ex. banii de mâncare), nu o încasare împărțită */
+      refill?: boolean
     }
   | { id: string; type: 'spend'; date: ISODate; account: Account; jarId: string; amount: Bani; note?: string; billDue?: ISODate }
   | {
@@ -77,7 +91,7 @@ export interface Settings {
 }
 
 export interface AppState {
-  version: 2
+  version: 3
   settings: Settings
   jars: Jar[]
   transactions: Transaction[]

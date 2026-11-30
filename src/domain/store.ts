@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Account, AppState, Bani, ISODate, Jar, Transaction } from './types'
 
-const KEY = 'borcanel:v2'
+const KEY = 'borcanel:v2' // cheia rămâne; versiunea e în date
 
 /** Paleta „Sweetie 16” – folosită peste tot ca să arate ca un joc. */
 export const PALETTE = {
@@ -14,30 +14,53 @@ export const JAR_COLORS = [PALETTE.gold, PALETTE.lime, PALETTE.cyan, PALETTE.sky
 export const newId = () => crypto.randomUUID()
 
 export function initialState(today: ISODate): AppState {
-  const j = (p: Partial<Jar> & Pick<Jar, 'id' | 'name' | 'kind'>): Jar => ({
-    emoji: '', color: PALETTE.gold, currency: 'RON', amount: 0, priority: 'essential', createdAt: today, ...p,
+  const j = (p: Partial<Jar> & Pick<Jar, 'id' | 'name' | 'kind' | 'icon'>): Jar => ({
+    color: PALETTE.gold, currency: 'RON', amount: 0, priority: 'essential', createdAt: today, ...p,
   })
   return {
-    version: 2,
+    version: 3,
     settings: { playerName: 'PLAYER 1', paydays: [1, 2, 3, 4, 5], eurRate: 5.09, surplusJarId: 'economii', sound: true },
     jars: [
-      j({ id: 'economii', name: 'Economii', emoji: '🏆', kind: 'free', color: PALETTE.gold, priority: 'flexible' }),
-      j({ id: newId(), name: 'Întreținere', emoji: '🏠', kind: 'bill', color: PALETTE.orange, recurrence: { kind: 'monthly', dayOfMonth: 25 } }),
-      j({ id: newId(), name: 'Claude', emoji: '🤖', kind: 'bill', color: PALETTE.orange, amount: 12000, recurrence: { kind: 'monthly', dayOfMonth: 1 } }),
-      j({ id: newId(), name: 'Digi', emoji: '📡', kind: 'bill', color: PALETTE.sky, recurrence: { kind: 'monthly', dayOfMonth: 15 } }),
-      j({ id: newId(), name: 'Mâncare', emoji: '🍜', kind: 'budget', color: PALETTE.lime, recurrence: { kind: 'weekly', weekday: 1 } }),
-      j({ id: newId(), name: 'Cheltuieli', emoji: '🎮', kind: 'budget', color: PALETTE.cyan, priority: 'important', recurrence: { kind: 'weekly', weekday: 1 } }),
+      j({ id: 'economii', name: 'Savings', icon: 'trophy', kind: 'free', color: PALETTE.gold, priority: 'flexible' }),
+      j({ id: newId(), name: 'Utilities', icon: 'house', kind: 'bill', color: PALETTE.orange, recurrence: { kind: 'monthly', dayOfMonth: 25 } }),
+      j({ id: newId(), name: 'Claude', icon: 'robot', kind: 'bill', color: PALETTE.orange, amount: 12000, recurrence: { kind: 'monthly', dayOfMonth: 1 } }),
+      j({ id: newId(), name: 'Digi', icon: 'tv', kind: 'bill', color: PALETTE.sky, recurrence: { kind: 'monthly', dayOfMonth: 15 } }),
+      j({ id: newId(), name: 'Food', icon: 'burger', kind: 'budget', funding: 'own', color: PALETTE.lime, priority: 'important', recurrence: { kind: 'monthly', dayOfMonth: 1 } }),
+      j({ id: newId(), name: 'Spending', icon: 'gamepad', kind: 'budget', color: PALETTE.cyan, priority: 'important', recurrence: { kind: 'weekly', weekday: 1 } }),
     ],
     transactions: [],
   }
+}
+
+/** Ghicește o iconiță după nume (pentru datele vechi cu emoji). */
+function guessIcon(name: string, kind: Jar['kind']): string {
+  const n = name.toLowerCase()
+  const rules: [RegExp, string][] = [
+    [/econom|saving/, 'trophy'], [/între|intre|chiri|rent|util/, 'house'], [/claude/, 'robot'], [/digi|tv|net|wifi/, 'tv'],
+    [/mânc|manc|food|groc/, 'burger'], [/chelt|spend|fun/, 'gamepad'], [/trip|vacan|zbor|travel/, 'plane'],
+  ]
+  return rules.find(([r]) => r.test(n))?.[1] ?? (kind === 'goal' ? 'star' : 'jar')
+}
+
+type Legacy = Omit<AppState, 'version' | 'jars'> & { version: number; jars: (Jar & { emoji?: string })[] }
+
+function migrate(s: Legacy): AppState | null {
+  if (s.version === 3) return s as AppState
+  if (s.version === 2) {
+    return {
+      ...s, version: 3,
+      jars: s.jars.map(({ emoji: _e, ...j }) => ({ ...j, icon: j.icon ?? guessIcon(j.name, j.kind) })),
+    }
+  }
+  return null
 }
 
 export function loadState(today: ISODate): AppState {
   try {
     const raw = localStorage.getItem(KEY)
     if (raw) {
-      const parsed = JSON.parse(raw) as AppState
-      if (parsed.version === 2) return parsed
+      const migrated = migrate(JSON.parse(raw) as Legacy)
+      if (migrated) return migrated
     }
   } catch {
     /* stocare indisponibilă – pornim de la zero */
@@ -75,6 +98,9 @@ export const actions = {
   }),
   archiveJar: (s: AppState, id: string): AppState => ({ ...s, jars: s.jars.map((j) => (j.id === id ? { ...j, archived: true } : j)) }),
   deleteTx: (s: AppState, id: string): AppState => ({ ...s, transactions: s.transactions.filter((t) => t.id !== id) }),
+  /** venit dedicat unui borcan (ex. banii de mâncare primiți lunar) */
+  refill: (s: AppState, jarId: string, account: Account, amount: Bani, date: ISODate, note?: string) =>
+    withTx(s, { id: newId(), type: 'income', refill: true, account, amount, date, note, allocations: [{ jarId, amount }] }),
 }
 
 // ---------- Backup ----------
@@ -100,7 +126,8 @@ export async function exportBackup(s: AppState, today: ISODate) {
 }
 
 export function parseBackup(text: string): AppState {
-  const s = JSON.parse(text) as AppState
-  if (s.version !== 2 || !Array.isArray(s.jars) || !Array.isArray(s.transactions)) throw new Error('Fișier de backup invalid')
+  const raw = JSON.parse(text) as Legacy
+  const s = Array.isArray(raw?.jars) && Array.isArray(raw?.transactions) ? migrate(raw) : null
+  if (!s) throw new Error('Invalid backup file')
   return s
 }

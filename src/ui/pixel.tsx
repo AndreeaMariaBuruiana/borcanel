@@ -77,7 +77,7 @@ export function Hero({ happy = false, scale = 6 }: { happy?: boolean; scale?: nu
   }, [])
   return (
     <Sprite rows={heroRows(happy ? 'happy' : blink ? 'blink' : 'idle')} palette={HERO_PALETTE} scale={scale}
-      className={happy ? 'hero hero-jump' : 'hero'} title="Eroina" />
+      className={happy ? 'hero hero-jump' : 'hero'} title="Player" />
   )
 }
 
@@ -126,25 +126,11 @@ function lighten(hex: string) {
   return `rgb(${ch(n >> 16)}, ${ch((n >> 8) & 255)}, ${ch(n & 255)})`
 }
 
-// ---------- Monedă, card, cash, trofeu ----------
+// ---------- Monedă ----------
 
 export const COIN = ['..oooo..', '.oyyyyo.', 'oywyyoyo', 'oywyyoyo', 'oyyyyoyo', 'oyyyyyyo', '.oyyyyo.', '..oooo..']
 export const COIN_PALETTE: Palette = { o: '#ef7d57', y: '#ffcd75', w: '#f4f4f4' }
 export const Coin = ({ scale = 3 }: { scale?: number }) => <Sprite rows={COIN} palette={COIN_PALETTE} scale={scale} />
-
-const CARD = ['bbbbbbbbbbbb', 'bccccccccccb', 'bkkkkkkkkkkb', 'bccccccccccb', 'bcyycccccccb', 'bcyycccwwwcb', 'bccccccccccb', 'bbbbbbbbbbbb']
-const CASH = ['gggggggggggg', 'gllllllllllg', 'glgllyyllglg', 'gllllyyllllg', 'gllllyyllllg', 'glgllyyllglg', 'gllllllllllg', 'gggggggggggg']
-const TROPHY = ['yyyyyyyyyy', 'yoyyyyyyoy', 'yoyyyyyyoy', '.yyyyyyyy.', '..yyyyyy..', '...yyyy...', '....yy....', '...oooo...', '..oooooo..']
-
-export const CardIcon = ({ scale = 4 }: { scale?: number }) => (
-  <Sprite rows={CARD} scale={scale} palette={{ b: '#1a1c2c', c: '#3b5dc9', k: '#1a1c2c', y: '#ffcd75', w: '#73eff7' }} />
-)
-export const CashIcon = ({ scale = 4 }: { scale?: number }) => (
-  <Sprite rows={CASH} scale={scale} palette={{ g: '#257179', l: '#a7f070', y: '#38b764' }} />
-)
-export const TrophyIcon = ({ scale = 4 }: { scale?: number }) => (
-  <Sprite rows={TROPHY} scale={scale} palette={{ y: '#ffcd75', o: '#ef7d57' }} />
-)
 
 // ---------- Bară de progres segmentată (ca HP / XP) ----------
 

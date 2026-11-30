@@ -7,7 +7,7 @@ export function parseAmount(s: string): Bani {
   return Number.isFinite(n) && n > 0 ? lei(n) : 0
 }
 
-const fmt = new Intl.NumberFormat('ro-RO', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+const fmt = new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
 
 export function formatMoney(b: Bani, currency: Currency = 'RON'): string {
   return `${fmt.format(b / 100)} ${currency === 'EUR' ? '€' : 'lei'}`
