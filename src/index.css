@@ -1,1 +1,39 @@
-body { margin: 0; background: #fff; color: #111; }
+@import '@fontsource/press-start-2p';
+@import '@fontsource/vt323';
+
+:root {
+  --ink: #1a1c2c;
+  --deep: #12131f;
+  --panel: #29366f;
+  --panel-2: #333c57;
+  --line: #f4f4f4;
+  --muted: #94b0c2;
+  --slate: #566c86;
+  --gold: #ffcd75;
+  --orange: #ef7d57;
+  --red: #b13e53;
+  --lime: #a7f070;
+  --green: #38b764;
+  --cyan: #73eff7;
+  --sky: #41a6f6;
+  --plum: #5d275d;
+  --px: 4px;
+  --font-pixel: 'Press Start 2P', monospace;
+  --font-body: 'VT323', monospace;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html, body { margin: 0; background: var(--deep); color: var(--line); }
+
+body {
+  font-family: var(--font-body);
+  font-size: 22px;
+  line-height: 1.15;
+  -webkit-font-smoothing: none;
+  overscroll-behavior: none;
+}
+
+button, input, select { font: inherit; color: inherit; }
+img, svg { image-rendering: pixelated; }

@@ -1,52 +1,80 @@
-import { cycleDays, dayNum, daysBetween, nextOccurrence, prevOccurrence, addDays } from './dates'
-import type { Allocation, AppState, Bani, ISODate, Jar, Priority, Settings, Transaction } from './types'
+import { addDays, countPaydays, cycleDays, dayNum, nextOccurrence, prevOccurrence } from './dates'
+import { jarTargetLei } from './money'
+import type { Account, Allocation, AppState, Bani, ISODate, Jar, Priority, Settings, Transaction } from './types'
 
-// ---------- Solduri ----------
+// ---------- Solduri (în lei, pe card / cash) ----------
 
-export function jarBalances(txs: Transaction[]): Map<string, Bani> {
-  const b = new Map<string, Bani>()
-  const add = (id: string, v: Bani) => b.set(id, (b.get(id) ?? 0) + v)
+export interface Balance {
+  card: Bani
+  cash: Bani
+  total: Bani
+}
+
+export const emptyBalance = (): Balance => ({ card: 0, cash: 0, total: 0 })
+
+export function jarBalances(txs: Transaction[]): Map<string, Balance> {
+  const b = new Map<string, Balance>()
+  const add = (id: string, acc: Account, v: Bani) => {
+    const cur = b.get(id) ?? emptyBalance()
+    cur[acc] += v
+    cur.total += v
+    b.set(id, cur)
+  }
   for (const t of txs) {
     switch (t.type) {
       case 'income':
-        t.allocations.forEach((a) => add(a.jarId, a.amount))
+        t.allocations.forEach((a) => add(a.jarId, t.account, a.amount))
         break
       case 'spend':
-        add(t.jarId, -t.amount)
+        add(t.jarId, t.account, -t.amount)
         break
       case 'transfer':
-        add(t.fromJarId, -t.amount)
-        add(t.toJarId, t.amount)
+        add(t.fromJarId, t.fromAccount, -t.amount)
+        add(t.toJarId, t.toAccount, t.amount)
         break
       case 'adjust':
-        add(t.jarId, t.amount)
+        add(t.jarId, t.account, t.amount)
         break
     }
   }
   return b
 }
 
+export function accountTotals(balances: Map<string, Balance>): Balance {
+  const t = emptyBalance()
+  for (const b of balances.values()) {
+    t.card += b.card
+    t.cash += b.cash
+    t.total += b.total
+  }
+  return t
+}
+
 // ---------- Starea unui borcan ----------
 
 export interface JarStatus {
   jar: Jar
-  balance: Bani
+  balance: Balance
+  /** ținta curentă, în lei */
+  target: Bani
   /** termenul până la care trebuie strânși banii (null = fără termen) */
   dueDate: ISODate | null
-  /** cât mai trebuie strâns pentru termenul curent */
+  /** cât mai trebuie strâns pentru termenul curent (lei) */
   remaining: Bani
   /** câte încasări mai vin până la termen (inclusiv cea de azi) */
   paychecksLeft: number
   /** cât ar trebui să primească din încasarea de azi */
   ideal: Bani
+  /** 0..1, cât de plin e borcanul față de ținta curentă */
+  progress: number
   overdue: boolean
   done: boolean
 }
 
-/** Câte venituri mai prind până la `due` (strict înainte de scadență), minim 1 = cel de azi. */
-export function paychecksUntil(today: ISODate, due: ISODate, interval: number): number {
-  const days = daysBetween(today, due)
-  return Math.max(1, Math.ceil(days / interval))
+/** Încasarea de azi + zilele de încasare dintre mâine și ziua dinaintea scadenței. */
+export function paychecksUntil(today: ISODate, due: ISODate, paydays: number[]): number {
+  if (dayNum(due) <= dayNum(today)) return 1
+  return 1 + countPaydays(addDays(today, 1), due, paydays)
 }
 
 function lastPaidDue(jarId: string, txs: Transaction[]): ISODate | null {
@@ -60,39 +88,41 @@ function lastPaidDue(jarId: string, txs: Transaction[]): ISODate | null {
 function fundedSince(jarId: string, since: ISODate, txs: Transaction[]): Bani {
   let sum = 0
   for (const t of txs) {
-    if (t.type === 'income' && dayNum(t.date) >= dayNum(since)) {
-      for (const a of t.allocations) if (a.jarId === jarId) sum += a.amount
-    }
+    if (dayNum(t.date) < dayNum(since)) continue
+    if (t.type === 'income') for (const a of t.allocations) if (a.jarId === jarId) sum += a.amount
+    if (t.type === 'transfer' && t.toJarId === jarId && t.fromJarId !== jarId) sum += t.amount
   }
   return sum
 }
 
 export function jarStatus(jar: Jar, state: AppState, today: ISODate, balances = jarBalances(state.transactions)): JarStatus {
-  const balance = balances.get(jar.id) ?? 0
-  const interval = state.settings.payIntervalDays
-  const base: JarStatus = { jar, balance, dueDate: null, remaining: 0, paychecksLeft: 0, ideal: 0, overdue: false, done: false }
+  const balance = balances.get(jar.id) ?? emptyBalance()
+  const target = jar.kind === 'free' ? 0 : jarTargetLei(jar, state.settings)
+  const base: JarStatus = {
+    jar, balance, target, dueDate: null, remaining: 0, paychecksLeft: 0, ideal: 0,
+    progress: target > 0 ? clamp01(balance.total / target) : 0, overdue: false, done: false,
+  }
   if (jar.archived || jar.kind === 'free' || !jar.recurrence) return base
 
-  const finish = (dueDate: ISODate, remaining: Bani): JarStatus => {
+  const finish = (dueDate: ISODate, remaining: Bani, progress = base.progress): JarStatus => {
     remaining = Math.max(0, remaining)
     const overdue = dayNum(dueDate) < dayNum(today)
-    const paychecksLeft = overdue ? 1 : paychecksUntil(today, dueDate, interval)
-    return { ...base, dueDate, remaining, paychecksLeft, overdue, ideal: Math.ceil(remaining / paychecksLeft) }
+    const paychecksLeft = overdue ? 1 : paychecksUntil(today, dueDate, state.settings.paydays)
+    return { ...base, dueDate, remaining, paychecksLeft, overdue, progress, ideal: Math.ceil(remaining / paychecksLeft) }
   }
 
   switch (jar.kind) {
     case 'bill': {
       // Următoarea scadență neachitată. Dacă e în trecut => restanță, cere tot acum.
       const paid = lastPaidDue(jar.id, state.transactions)
-      const from = paid ? addDays(paid, 1) : jar.createdAt
-      const due = nextOccurrence(jar.recurrence, from)
-      if (!due) return { ...base, done: true }
-      return finish(due, jar.amount - balance)
+      const due = nextOccurrence(jar.recurrence, paid ? addDays(paid, 1) : jar.createdAt)
+      if (!due) return { ...base, done: true, progress: 1 }
+      return finish(due, target - balance.total)
     }
     case 'goal': {
       const due = nextOccurrence(jar.recurrence, today)
-      if (!due) return { ...base, done: true } // data a trecut
-      return finish(due, jar.amount - balance)
+      if (!due) return { ...base, done: true }
+      return finish(due, target - balance.total)
     }
     case 'budget': {
       // Perioada curentă: [ultima apariție <= azi, următoarea apariție > azi)
@@ -100,14 +130,31 @@ export function jarStatus(jar: Jar, state: AppState, today: ISODate, balances = 
       const end = nextOccurrence(jar.recurrence, addDays(today, 1))
       if (!end) return { ...base, done: true }
       const since = dayNum(jar.createdAt) > dayNum(start) ? jar.createdAt : start
-      return finish(end, jar.amount - fundedSince(jar.id, since, state.transactions))
+      const funded = fundedSince(jar.id, since, state.transactions)
+      // la buget, „plin” = cât s-a alimentat perioada asta din suma fixă
+      return finish(end, target - funded, target > 0 ? clamp01(funded / target) : 0)
     }
   }
 }
 
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x))
+
 export function allStatuses(state: AppState, today: ISODate): JarStatus[] {
   const balances = jarBalances(state.transactions)
   return state.jars.filter((j) => !j.archived).map((j) => jarStatus(j, state, today, balances))
+}
+
+/** Cum se împarte soldul unui quest pe părțile lui (proporțional cu ținta fiecărei părți). */
+export function partsProgress(jar: Jar, balanceLei: Bani, s: Pick<Settings, 'eurRate'>) {
+  const parts = jar.parts ?? []
+  const total = parts.reduce((a, p) => a + p.amount, 0)
+  const targetLei = jarTargetLei(jar, s)
+  return parts.map((p) => {
+    const share = total > 0 ? p.amount / total : 0
+    const have = Math.round(Math.max(0, balanceLei) * share)
+    const need = Math.round(targetLei * share)
+    return { part: p, haveLei: Math.min(have, need), needLei: need, progress: need > 0 ? clamp01(have / need) : 0 }
+  })
 }
 
 // ---------- Împărțirea unei încasări ----------
@@ -121,7 +168,7 @@ export interface AllocationLine {
 export interface AllocationPlan {
   income: Bani
   lines: AllocationLine[]
-  /** cât a rămas după ce toate borcanele și-au primit partea (merge în borcanul de surplus) */
+  /** ce a rămas după ce toate borcanele și-au primit partea – merge la Economii */
   surplus: Bani
   /** cât a lipsit ca să primească toate borcanele partea ideală */
   shortfall: Bani
@@ -146,12 +193,11 @@ export function splitProportional(total: Bani, weights: Bani[]): Bani[] {
 }
 
 /**
- * Regula de bază:
  *  1. Fiecare borcan cere „ideal” = cât mai lipsește / câte încasări mai vin până la termen.
- *  2. Dacă venitul ajunge pentru toate cererile, fiecare primește idealul, iar restul e surplus.
- *  3. Dacă nu ajunge (săptămână slabă), se acoperă pe rând nivelurile de prioritate
- *     (esențiale → importante → flexibile); în nivelul unde banii se termină, se împart proporțional.
- *  Săptămânile slabe se recuperează automat: borcanele rămase în urmă cer mai mult data viitoare.
+ *  2. Dacă venitul ajunge, fiecare primește idealul, iar restul (surplusul) merge la Economii.
+ *  3. Dacă nu ajunge, se acoperă pe rând: esențiale → importante → flexibile;
+ *     în nivelul unde banii se termină, se împart proporțional.
+ *  Ce n-a primit un borcan azi, cere în plus la următoarele încasări.
  */
 export function planAllocation(income: Bani, statuses: JarStatus[], settings: Settings): AllocationPlan {
   const wanting = statuses.filter((s) => s.ideal > 0)
@@ -188,9 +234,12 @@ export function planToAllocations(plan: AllocationPlan): Allocation[] {
 
 // ---------- Privire de ansamblu ----------
 
+/** Câte încasări ai, în medie, pe săptămână. */
+const paychecksPerWeek = (s: Settings) => Math.max(1, s.paydays.length)
+
 /**
- * Cât îți trebuie, în medie, pe încasare ca să acoperi tot ce ai pus (recurente la regim normal + obiective).
- * Ex.: Claude 120 lei/lună cu venit săptămânal ≈ 27,6 lei/săptămână.
+ * Cât îți trebuie, în medie, pe încasare ca să acoperi tot (recurente la regim normal + quest-uri).
+ * Ex.: Claude 120 lei/lună, încasări L–V ≈ 5,52 lei pe zi.
  */
 export function averageNeedPerPaycheck(statuses: JarStatus[], settings: Settings): Bani {
   let total = 0
@@ -200,8 +249,16 @@ export function averageNeedPerPaycheck(statuses: JarStatus[], settings: Settings
     if (s.jar.kind === 'goal') total += s.ideal
     else {
       const len = cycleDays(r)
-      total += len ? (s.jar.amount * settings.payIntervalDays) / len : s.ideal
+      total += len ? (s.target * 7) / (len * paychecksPerWeek(settings)) : s.ideal
     }
   }
   return Math.round(total)
+}
+
+/** Facturile cu scadență cea mai apropiată („boss fights”). */
+export function upcomingBills(statuses: JarStatus[], n = 3): JarStatus[] {
+  return statuses
+    .filter((s) => s.jar.kind === 'bill' && s.dueDate && s.target > 0)
+    .sort((a, b) => dayNum(a.dueDate!) - dayNum(b.dueDate!))
+    .slice(0, n)
 }

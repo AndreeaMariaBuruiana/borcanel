@@ -98,3 +98,18 @@ export function cycleDays(r: Recurrence): number | null {
       return null
   }
 }
+
+export function weekday(d: ISODate): number {
+  return new Date(dayNum(d) * DAY).getUTCDay()
+}
+
+/** Câte zile de încasare cad în intervalul [from, to) – capătul `to` exclus. */
+export function countPaydays(from: ISODate, to: ISODate, paydays: number[]): number {
+  const n = daysBetween(from, to)
+  if (n <= 0 || paydays.length === 0) return 0
+  const set = new Set(paydays)
+  let count = Math.floor(n / 7) * set.size
+  const start = weekday(from)
+  for (let i = 0; i < n % 7; i++) if (set.has((start + i) % 7)) count++
+  return count
+}
