@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { todayISO } from './domain/dates'
 import { allStatuses } from './domain/engine'
 import { formatLei } from './domain/money'
-import { useAppState } from './domain/store'
+import { pendingSweeps } from './domain/sources'
+import { newId, useAppState } from './domain/store'
 import { AppCtx, type Ctx, type Route } from './ui/ctx'
 import { Home } from './ui/Home'
+import { Income, SourceEditor } from './ui/Income'
 import { InsertCoin } from './ui/InsertCoin'
 import { Inventory } from './ui/Inventory'
 import { JarDetail } from './ui/JarDetail'
@@ -31,14 +33,30 @@ export default function App() {
   // ?r=coin deschide direct un ecran (util pentru un Shortcut pe iPhone)
   const [stack, setStack] = useState<Route[]>(() => {
     const r = new URLSearchParams(location.search).get('r')
-    return r && ['card', 'cash', 'quests', 'coin', 'settings'].includes(r) ? [{ name: 'home' }, { name: r } as Route] : [{ name: 'home' }]
+    return r && ['card', 'cash', 'quests', 'coin', 'income', 'settings'].includes(r) ? [{ name: 'home' }, { name: r } as Route] : [{ name: 'home' }]
   })
   const route = stack[stack.length - 1]
   const [rain, setRain] = useState<number | null>(null)
   const [celebrate, setCelebrate] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
+
+  // La începutul unei săptămâni/luni noi: restul din bugetele marcate merge automat la economii.
+  useEffect(() => {
+    const sweeps = pendingSweeps(state, today, newId)
+    if (sweeps.length === 0) return
+    update((s) => ({ ...s, transactions: [...s.transactions, ...pendingSweeps(s, today, newId)] }))
+    const total = sweeps.reduce((a, t) => a + t.amount, 0)
+    setToast(`BONUS STAGE! ${formatLei(total)} left over → Savings`)
+    play(state.settings.sound, 'jackpot')
+  }, [state, today, update])
+  useEffect(() => {
+    if (!toast) return
+    const id = setTimeout(() => setToast(null), 4500)
+    return () => clearTimeout(id)
+  }, [toast])
 
   const go = useCallback((r: Route) => {
-    setStack((s) => (['home', 'card', 'cash', 'quests', 'settings'].includes(r.name) ? [{ name: 'home' }, r] : [...s, r]))
+    setStack((s) => (['home', 'card', 'cash', 'quests', 'income', 'settings'].includes(r.name) ? [{ name: 'home' }, r] : [...s, r]))
     window.scrollTo(0, 0)
   }, [])
   const back = useCallback(() => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)), [])
@@ -80,7 +98,9 @@ export default function App() {
           {route.name === 'quests' && <Quests />}
           {route.name === 'jar' && <JarDetail key={route.id} id={route.id} />}
           {route.name === 'edit' && <JarEditor key={route.id ?? 'new'} id={route.id} kind={route.kind} />}
-          {route.name === 'coin' && <InsertCoin onDone={finishIncome} />}
+          {route.name === 'coin' && <InsertCoin key={route.sourceId ?? 'paycheck'} sourceId={route.sourceId} onDone={finishIncome} />}
+          {route.name === 'income' && <Income />}
+          {route.name === 'source' && <SourceEditor key={route.id ?? 'new'} id={route.id} />}
           {route.name === 'settings' && <Settings />}
         </main>
 
@@ -99,6 +119,8 @@ export default function App() {
             </button>
           ))}
         </nav>
+
+        {toast && <div className="toast" role="status" onClick={() => setToast(null)}>{toast}</div>}
 
         {rain !== null && (
           <div className="coin-rain" aria-live="polite">

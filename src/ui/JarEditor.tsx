@@ -22,6 +22,7 @@ export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill
   const [currency, setCurrency] = useState<Currency>(existing?.currency ?? 'RON')
   const [amount, setAmount] = useState(str(existing?.amount))
   const [funding, setFunding] = useState<Funding>(existing?.funding ?? 'paychecks')
+  const [sweep, setSweep] = useState(existing?.sweepLeftover ?? (initialKind === 'budget'))
   const [parts, setParts] = useState<{ id: string; name: string; amount: string }[]>(
     existing?.parts?.map((p) => ({ id: p.id, name: p.name, amount: str(p.amount) })) ?? [],
   )
@@ -67,8 +68,19 @@ export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill
       amount: total, parts: jarParts, recurrence, priority,
       funding: kind === 'budget' ? funding : undefined,
       perPaycheck: isGoal && !goalDated ? parseAmount(perPaycheck) : undefined,
+      sweepLeftover: kind === 'budget' ? sweep : undefined,
     }
-    update((s) => actions.upsertJar(s, jar))
+    update((s) => {
+      let next = actions.upsertJar(s, jar)
+      // un buget cu venit propriu are nevoie de o sursă care să-l alimenteze
+      if (jar.kind === 'budget' && jar.funding === 'own' && jar.recurrence && !s.sources.some((x) => !x.archived && x.splits.some((sp) => sp.jarId === jar.id))) {
+        next = actions.upsertSource(next, {
+          id: newId(), name: `${jar.name} money`, icon: jar.icon, amount: jar.amount, recurrence: jar.recurrence,
+          createdAt: today, splits: [{ jarId: jar.id, amount: jar.amount }],
+        })
+      }
+      return next
+    })
     sound('coin')
     if (existing) back()
     else go({ name: 'jar', id: jar.id })
@@ -107,7 +119,7 @@ export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill
             options={[{ v: 'bill', label: 'BILL' }, { v: 'budget', label: 'BUDGET' }, { v: 'goal', label: 'QUEST' }]} />
         )}
         <p className="muted">
-          {kind === 'bill' && 'Saved up before the due date, then you pay it in one go (Claude, Digi, utilities).'}
+          {kind === 'bill' && 'Saved up before the due date, then you pay it in one go (Claude, Digi, utilities). Amount changes every month? Use a slightly high estimate: whatever is left after paying counts toward next month.'}
           {kind === 'budget' && 'A set amount you spend from over a period. The bar starts full and drains as you spend.'}
           {isGoal && 'A trip or something you want. Set a target amount, and a target date if you have one.'}
           {isFree && 'Everything left over after your jars get their share goes here.'}
@@ -123,6 +135,12 @@ export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill
                 ? 'e.g. food money you get once a month on a set day. Tap "money in" when it arrives, then watch it drain.'
                 : 'Set aside bit by bit from every paycheck. You see how much is left to spend this period.'}
             </span>
+          </div>
+        )}
+
+        {kind === 'budget' && (
+          <div className="field">At the end of each period, what's left…
+            <Toggle value={sweep ? 'yes' : 'no'} onChange={(v) => setSweep(v === 'yes')} options={[{ v: 'yes', label: '→ SAVINGS' }, { v: 'no', label: 'STAYS HERE' }]} />
           </div>
         )}
 

@@ -9,7 +9,9 @@ export type Route =
   | { name: 'quests' }
   | { name: 'jar'; id: string }
   | { name: 'edit'; id?: string; kind?: 'bill' | 'budget' | 'goal' }
-  | { name: 'coin' }
+  | { name: 'coin'; sourceId?: string }
+  | { name: 'income' }
+  | { name: 'source'; id?: string }
   | { name: 'settings' }
 
 export interface Ctx {

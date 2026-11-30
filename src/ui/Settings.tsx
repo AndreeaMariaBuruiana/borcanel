@@ -40,6 +40,13 @@ export function Settings() {
         </div>
       </Panel>
 
+      <Panel title="CASH">
+        <p className="muted">When on, cash you earn skips the split and goes straight to Savings. Bills are paid from your card.</p>
+        <button className="btn" onClick={() => set({ cashToSavings: !state.settings.cashToSavings })}>
+          {state.settings.cashToSavings ? '✔ CASH → SAVINGS' : '✖ CASH IS SPLIT LIKE CARD'}
+        </button>
+      </Panel>
+
       <Panel title="EURO">
         <label className="field">1 € = ? lei
           <input inputMode="decimal" defaultValue={state.settings.eurRate} onBlur={(e) => { const v = Number(e.target.value.replace(',', '.')); if (v > 0) set({ eurRate: v }) }} />
@@ -91,11 +98,11 @@ function LogRow({ t, onDelete }: { t: Transaction; onDelete: () => void }) {
   let icon = 'coin'
   switch (t.type) {
     case 'income':
-      label = t.refill ? `${name(t.allocations[0]?.jarId)} money in` : `Paycheck · ${t.account}`
+      label = t.sourceId ? `${state.sources.find((x) => x.id === t.sourceId)?.name ?? 'Source'} money in` : t.refill ? `${name(t.allocations[0]?.jarId)} money in` : `Paycheck · ${t.account}`
       if (t.note) label += ` · ${t.note}`
       v = t.amount; icon = 'up'; break
     case 'spend': label = `${name(t.jarId)}${t.note ? ` · ${t.note}` : ''}`; v = -t.amount; icon = 'down'; break
-    case 'transfer': label = `${name(t.fromJarId)} ${t.fromAccount} → ${name(t.toJarId)} ${t.toAccount}`; v = t.amount; break
+    case 'transfer': label = t.sweepFor ? `★ ${name(t.fromJarId)} leftover → ${name(t.toJarId)}` : `${name(t.fromJarId)} ${t.fromAccount} → ${name(t.toJarId)} ${t.toAccount}`; v = t.amount; break
     case 'adjust': label = `Adjust ${name(t.jarId)}`; v = t.amount; break
   }
   return (

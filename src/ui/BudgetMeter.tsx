@@ -5,8 +5,10 @@ import { useApp } from './ctx'
 import { PixelBar } from './pixel'
 
 /** Bara unui buget: pornește plină și SCADE pe măsură ce cheltui. */
-export function BudgetMeter({ s, compact = false, onRefill }: { s: JarStatus; compact?: boolean; onRefill?: () => void }) {
-  const { today } = useApp()
+export function BudgetMeter({ s, compact = false }: { s: JarStatus; compact?: boolean }) {
+  const { today, state, go } = useApp()
+  const source = state.sources.find((x) => !x.archived && x.splits.some((sp) => sp.jarId === s.jar.id))
+  const onRefill = source ? () => go({ name: 'coin', sourceId: source.id }) : undefined
   const b = s.budget
   if (!b) return null
   const own = s.jar.funding === 'own'
@@ -33,7 +35,7 @@ export function BudgetMeter({ s, compact = false, onRefill }: { s: JarStatus; co
       <PixelBar value={ratio} color={color} segments={compact ? 12 : 16} />
       <div className="row-head small muted">
         <span>spent {period}: <Money v={b.spent} /></span>
-        <span>{own ? 'refill' : 'resets'} in {days} {days === 1 ? 'day' : 'days'}</span>
+        <span>{own ? 'refill' : s.jar.sweepLeftover ? 'leftover → savings' : 'resets'} in {days} {days === 1 ? 'day' : 'days'}</span>
       </div>
       {!compact && !own && s.balance.total < b.left && (
         <p className="muted small">In the jar right now: <Money v={s.balance.total} />. The rest arrives with your next paychecks.</p>

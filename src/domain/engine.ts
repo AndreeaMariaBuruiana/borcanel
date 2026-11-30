@@ -1,6 +1,7 @@
 import { addDays, countPaydays, cycleDays, dayNum, nextOccurrence, prevOccurrence } from './dates'
 import { jarTargetLei } from './money'
-import type { Account, Allocation, AppState, Bani, ISODate, Jar, Priority, Settings, Transaction } from './types'
+import { expectedFromSources } from './sources'
+import type { Account, Allocation, AppState, Bani, IncomeSource, ISODate, Jar, Priority, Settings, Transaction } from './types'
 
 // ---------- Solduri (în lei, pe card / cash) ----------
 
@@ -69,6 +70,8 @@ export interface JarStatus {
   progress: number
   overdue: boolean
   done: boolean
+  /** cât mai vine din surse fixe până la termen (deja scăzut din `remaining`) */
+  expected?: Bani
   /** doar la bugete: */
   budget?: {
     periodStart: ISODate
@@ -150,7 +153,9 @@ export function jarStatus(jar: Jar, state: AppState, today: ISODate, balances = 
     const paid = lastPaidDue(jar.id, state.transactions)
     const due = nextOccurrence(jar.recurrence, paid ? addDays(paid, 1) : jar.createdAt)
     if (!due) return { ...base, done: true, progress: 1 }
-    return finish(due, target - balance.total)
+    // banii care mai vin din surse fixe (ex. părinții) până la scadență nu se mai cer din încasări
+    const expected = expectedFromSources(jar.id, due, state, today)
+    return { ...finish(due, target - balance.total - expected), expected }
   }
 
   // budget – perioada curentă: [ultima apariție <= azi, următoarea apariție > azi)
@@ -269,6 +274,14 @@ export function planAllocation(income: Bani, statuses: JarStatus[], settings: Se
   return { income, lines, surplus, shortfall: Math.max(0, totalIdeal - income) }
 }
 
+/** Încasările cash merg integral la economii (dacă setarea e activă); restul se împart normal. */
+export function planForIncome(income: Bani, account: Account, statuses: JarStatus[], settings: Settings): AllocationPlan {
+  if (account === 'cash' && settings.cashToSavings) {
+    return { income, lines: income > 0 ? [{ jarId: settings.surplusJarId, ideal: 0, amount: income }] : [], surplus: income, shortfall: 0 }
+  }
+  return planAllocation(income, statuses, settings)
+}
+
 export function planToAllocations(plan: AllocationPlan): Allocation[] {
   return plan.lines.filter((l) => l.amount > 0).map((l) => ({ jarId: l.jarId, amount: l.amount }))
 }
@@ -279,22 +292,29 @@ export function planToAllocations(plan: AllocationPlan): Allocation[] {
 const paychecksPerWeek = (s: Settings) => Math.max(1, s.paydays.length)
 
 /**
- * Cât îți trebuie, în medie, pe încasare ca să acoperi tot (recurente la regim normal + quest-uri).
+ * Cât îți trebuie, în medie, pe încasare ca să acoperi tot (recurente la regim normal + quest-uri),
+ * după ce scazi ce acoperă sursele fixe (ex. părinții plătesc chiria).
  * Ex.: Claude 120 lei/lună, încasări L–V ≈ 5,52 lei pe zi.
  */
-export function averageNeedPerPaycheck(statuses: JarStatus[], settings: Settings): Bani {
-  let total = 0
+export function averageNeedPerPaycheck(statuses: JarStatus[], settings: Settings, sources: IncomeSource[] = []): Bani {
+  let perWeek = 0
+  let goals = 0
   for (const s of statuses) {
     const r = s.jar.recurrence
     if (s.done || s.jar.funding === 'own') continue
-    if (s.jar.kind === 'goal') total += s.ideal
-    else if (!r) continue
-    else {
-      const len = cycleDays(r)
-      total += len ? (s.target * 7) / (len * paychecksPerWeek(settings)) : s.ideal
+    if (s.jar.kind === 'goal') { goals += s.ideal; continue }
+    const len = r ? cycleDays(r) : null
+    if (!len) continue
+    let covered = 0
+    for (const src of sources) {
+      if (src.archived) continue
+      const share = src.splits.filter((x) => x.jarId === s.jar.id).reduce((a, x) => a + x.amount, 0)
+      const srcLen = cycleDays(src.recurrence)
+      if (share && srcLen) covered += (share * 7) / srcLen
     }
+    perWeek += Math.max(0, (s.target * 7) / len - covered)
   }
-  return Math.round(total)
+  return Math.round(perWeek / paychecksPerWeek(settings) + goals)
 }
 
 /** Facturile cu scadență cea mai apropiată („boss fights”). */

@@ -365,3 +365,23 @@ input[type='date'] { min-width: 0; }
 .icon-pick.on { background: var(--sky); box-shadow: 0 0 0 3px var(--line); }
 .hist-row .icon { flex: none; }
 .toggle button { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ---------- v4: sources, toast ---------- */
+.source-pick { display: flex; gap: 6px; overflow-x: auto; padding: 4px; margin: 0 -4px; scrollbar-width: none; }
+.source-pick button {
+  flex: none; display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--font-pixel); font-size: 9px; padding: 10px 12px; min-height: 44px;
+  background: var(--ink); color: var(--muted); border: 0; cursor: pointer;
+  box-shadow: inset 0 0 0 2px var(--slate);
+}
+.source-pick button.on { background: var(--sky); color: var(--ink); box-shadow: inset 0 0 0 2px var(--line); }
+.panel.pending { box-shadow: 0 -4px 0 0 var(--orange), 0 4px 0 0 var(--orange), -4px 0 0 0 var(--orange), 4px 0 0 0 var(--orange); }
+.splits { margin: 8px 0; }
+.field-row.nowrap { flex-wrap: nowrap; margin: 6px 0; }
+.toast {
+  position: fixed; left: 16px; right: 16px; top: calc(64px + env(safe-area-inset-top)); z-index: 70;
+  max-width: 488px; margin: 0 auto; padding: 14px; text-align: center;
+  font-family: var(--font-pixel); font-size: 10px; line-height: 1.6; color: var(--ink); background: var(--gold);
+  box-shadow: 0 0 0 4px var(--ink), 0 0 0 8px var(--line);
+  animation: pop .2s steps(3);
+}

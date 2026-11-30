@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Account, AppState, Bani, ISODate, Jar, Transaction } from './types'
+import { splitSourceIncome } from './sources'
+import type { Account, AppState, Bani, IncomeSource, ISODate, Jar, Transaction } from './types'
 
 const KEY = 'borcanel:v2' // cheia rămâne; versiunea e în date
 
@@ -13,20 +14,31 @@ export const JAR_COLORS = [PALETTE.gold, PALETTE.lime, PALETTE.cyan, PALETTE.sky
 
 export const newId = () => crypto.randomUUID()
 
+/** Setarea de pornire, după situația reală: încasări L–V, bani de la părinți, bani de mâncare, buget săptămânal. */
 export function initialState(today: ISODate): AppState {
   const j = (p: Partial<Jar> & Pick<Jar, 'id' | 'name' | 'kind' | 'icon'>): Jar => ({
     color: PALETTE.gold, currency: 'RON', amount: 0, priority: 'essential', createdAt: today, ...p,
   })
+  const id = { rent: newId(), ins: newId(), util: newId(), food: newId() }
   return {
-    version: 3,
-    settings: { playerName: 'PLAYER 1', paydays: [1, 2, 3, 4, 5], eurRate: 5.09, surplusJarId: 'economii', sound: true },
+    version: 4,
+    settings: { playerName: 'PLAYER 1', paydays: [1, 2, 3, 4, 5], eurRate: 5.09, surplusJarId: 'economii', sound: true, cashToSavings: true },
     jars: [
       j({ id: 'economii', name: 'Savings', icon: 'trophy', kind: 'free', color: PALETTE.gold, priority: 'flexible' }),
-      j({ id: newId(), name: 'Utilities', icon: 'house', kind: 'bill', color: PALETTE.orange, recurrence: { kind: 'monthly', dayOfMonth: 25 } }),
-      j({ id: newId(), name: 'Claude', icon: 'robot', kind: 'bill', color: PALETTE.orange, amount: 12000, recurrence: { kind: 'monthly', dayOfMonth: 1 } }),
+      j({ id: id.rent, name: 'Rent', icon: 'house', kind: 'bill', color: PALETTE.orange, amount: 187000, recurrence: { kind: 'monthly', dayOfMonth: 5 } }),
+      j({ id: id.ins, name: 'Insurance', icon: 'heart', kind: 'bill', color: PALETTE.red, amount: 28500, recurrence: { kind: 'monthly', dayOfMonth: 10 } }),
+      j({ id: id.util, name: 'Utilities', icon: 'bolt', kind: 'bill', color: PALETTE.orange, amount: 50000, recurrence: { kind: 'monthly', dayOfMonth: 25 } }),
+      j({ id: newId(), name: 'Claude', icon: 'robot', kind: 'bill', color: PALETTE.sky, amount: 12000, recurrence: { kind: 'monthly', dayOfMonth: 1 } }),
       j({ id: newId(), name: 'Digi', icon: 'tv', kind: 'bill', color: PALETTE.sky, recurrence: { kind: 'monthly', dayOfMonth: 15 } }),
-      j({ id: newId(), name: 'Food', icon: 'burger', kind: 'budget', funding: 'own', color: PALETTE.lime, priority: 'important', recurrence: { kind: 'monthly', dayOfMonth: 1 } }),
-      j({ id: newId(), name: 'Spending', icon: 'gamepad', kind: 'budget', color: PALETTE.cyan, priority: 'important', recurrence: { kind: 'weekly', weekday: 1 } }),
+      j({ id: id.food, name: 'Food', icon: 'burger', kind: 'budget', funding: 'own', color: PALETTE.lime, amount: 77500, priority: 'important', recurrence: { kind: 'monthly', dayOfMonth: 1 } }),
+      j({ id: newId(), name: 'Spending', icon: 'gamepad', kind: 'budget', color: PALETTE.cyan, amount: 30000, priority: 'important', sweepLeftover: true, recurrence: { kind: 'weekly', weekday: 1 } }),
+    ],
+    sources: [
+      {
+        id: newId(), name: 'Parents', icon: 'heart', amount: 250000, recurrence: { kind: 'monthly', dayOfMonth: 1 }, createdAt: today,
+        splits: [{ jarId: id.rent, amount: 187000 }, { jarId: id.ins, amount: 28500 }, { jarId: id.util, amount: 34500 }],
+      },
+      { id: newId(), name: 'Food money', icon: 'burger', amount: 77500, recurrence: { kind: 'monthly', dayOfMonth: 1 }, createdAt: today, splits: [{ jarId: id.food, amount: 77500 }] },
     ],
     transactions: [],
   }
@@ -42,14 +54,40 @@ function guessIcon(name: string, kind: Jar['kind']): string {
   return rules.find(([r]) => r.test(n))?.[1] ?? (kind === 'goal' ? 'star' : 'jar')
 }
 
-type Legacy = Omit<AppState, 'version' | 'jars'> & { version: number; jars: (Jar & { emoji?: string })[] }
+type LegacyJar = Jar & { emoji?: string }
+type Legacy = Omit<AppState, 'version' | 'jars' | 'sources' | 'settings'> & {
+  version: number; jars: LegacyJar[]; sources?: AppState['sources']; settings: Omit<AppState['settings'], 'cashToSavings'> & { cashToSavings?: boolean }
+}
 
 function migrate(s: Legacy): AppState | null {
-  if (s.version === 3) return s as AppState
+  if (s.version === 4) return s as AppState
   if (s.version === 2) {
+    s = { ...s, version: 3, jars: s.jars.map(({ emoji: _e, ...j }) => ({ ...j, icon: j.icon ?? guessIcon(j.name, j.kind) })) }
+  }
+  if (s.version === 3) {
+    // bugetele cu venit propriu devin surse de venit; reîncărcările vechi sunt legate de sursa nouă
+    const sources: AppState['sources'] = []
+    const sourceFor = new Map<string, string>()
+    for (const jar of s.jars) {
+      if (jar.kind === 'budget' && jar.funding === 'own' && jar.recurrence && !jar.archived) {
+        const id = newId()
+        sourceFor.set(jar.id, id)
+        sources.push({
+          id, name: `${jar.name} money`, icon: jar.icon, amount: jar.amount, recurrence: jar.recurrence,
+          createdAt: jar.createdAt, splits: [{ jarId: jar.id, amount: jar.amount }],
+        })
+      }
+    }
     return {
-      ...s, version: 3,
-      jars: s.jars.map(({ emoji: _e, ...j }) => ({ ...j, icon: j.icon ?? guessIcon(j.name, j.kind) })),
+      ...s, version: 4, sources,
+      settings: { ...s.settings, cashToSavings: s.settings.cashToSavings ?? true },
+      // bugetul săptămânal din încasări: restul de la final de săptămână merge la economii
+      jars: s.jars.map((j) => (j.kind === 'budget' && j.funding !== 'own' && j.recurrence?.kind === 'weekly' && j.sweepLeftover === undefined ? { ...j, sweepLeftover: true } : j)),
+      transactions: s.transactions.map((t) => {
+        if (t.type !== 'income' || !t.refill) return t
+        const src = sourceFor.get(t.allocations[0]?.jarId)
+        return src ? { ...t, sourceId: src } : t
+      }),
     }
   }
   return null
@@ -98,9 +136,14 @@ export const actions = {
   }),
   archiveJar: (s: AppState, id: string): AppState => ({ ...s, jars: s.jars.map((j) => (j.id === id ? { ...j, archived: true } : j)) }),
   deleteTx: (s: AppState, id: string): AppState => ({ ...s, transactions: s.transactions.filter((t) => t.id !== id) }),
-  /** venit dedicat unui borcan (ex. banii de mâncare primiți lunar) */
-  refill: (s: AppState, jarId: string, account: Account, amount: Bani, date: ISODate, note?: string) =>
-    withTx(s, { id: newId(), type: 'income', refill: true, account, amount, date, note, allocations: [{ jarId, amount }] }),
+  /** bani dintr-o sursă fixă (părinți, bani de mâncare), împărțiți după regula ei */
+  sourceIncome: (s: AppState, src: IncomeSource, account: Account, amount: Bani, date: ISODate, note?: string) =>
+    withTx(s, { id: newId(), type: 'income', sourceId: src.id, account, amount, date, note, allocations: splitSourceIncome(src, amount) }),
+  upsertSource: (s: AppState, src: IncomeSource): AppState => ({
+    ...s,
+    sources: s.sources.some((x) => x.id === src.id) ? s.sources.map((x) => (x.id === src.id ? src : x)) : [...s.sources, src],
+  }),
+  archiveSource: (s: AppState, id: string): AppState => ({ ...s, sources: s.sources.map((x) => (x.id === id ? { ...x, archived: true } : x)) }),
 }
 
 // ---------- Backup ----------

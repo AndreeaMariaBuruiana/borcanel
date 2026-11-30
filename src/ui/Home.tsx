@@ -1,44 +1,40 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { daysBetween } from '../domain/dates'
 import { accountTotals, averageNeedPerPaycheck, jarBalances, monthFlow, upcomingBills } from '../domain/engine'
 import { formatLei } from '../domain/money'
-import { actions } from '../domain/store'
+import { sourceStatus } from '../domain/sources'
 import { BudgetMeter } from './BudgetMeter'
 import { daysLeftLabel, Money, Panel } from './common'
 import { useApp } from './ctx'
 import { Icon, JarWithIcon } from './icons'
-import { MoneyDialog } from './JarDetail'
 import { Hero, PixelBar } from './pixel'
 
 export function Home({ celebrate }: { celebrate: boolean }) {
-  const { state, statuses, today, go, sound, update } = useApp()
+  const { state, statuses, today, go, sound } = useApp()
   const totals = useMemo(() => accountTotals(jarBalances(state.transactions)), [state.transactions])
   const flow = useMemo(() => monthFlow(state.transactions, today), [state.transactions, today])
-  const [refillId, setRefillId] = useState<string | null>(null)
 
   const savings = statuses.find((s) => s.jar.id === state.settings.surplusJarId)
-  const need = averageNeedPerPaycheck(statuses, state.settings)
+  const need = averageNeedPerPaycheck(statuses, state.settings, state.sources)
   const bosses = upcomingBills(statuses)
   const budgets = statuses.filter((s) => s.budget && s.target > 0)
   const quests = statuses.filter((s) => s.jar.kind === 'goal' && !s.done).slice(0, 3)
   const daily = state.settings.paydays.length > 1
 
   const overdue = statuses.find((s) => s.overdue && s.remaining > 0)
-  const refill = statuses.find((s) => s.budget?.refillPending && s.target > 0)
+  const waiting = state.sources.filter((src) => !src.archived).find((src) => sourceStatus(src, state.transactions, today).pending)
   const unset = statuses.find((s) => s.jar.kind !== 'free' && s.target === 0)
   const message = celebrate
     ? 'YES! The coins are in their jars. Nice one!'
     : overdue
       ? `Heads up: ${overdue.jar.name} is overdue! Still need ${formatLei(overdue.remaining)}.`
-      : refill
-        ? `Did your ${refill.jar.name} money arrive? Tap the jar to fill it up.`
+      : waiting
+        ? `Did the ${waiting.name} money arrive? Tap below and I'll put it in the right jars.`
         : unset
           ? `Let's set an amount for "${unset.jar.name}" so I know how much to put aside.`
           : need > 0
             ? `To stay on track you need ~${formatLei(need)} ${daily ? 'per workday' : 'per paycheck'}.`
             : 'Add your first jar and let the game begin!'
-
-  const refillJar = statuses.find((s) => s.jar.id === refillId)
 
   return (
     <div className="screen">
@@ -47,8 +43,8 @@ export function Home({ celebrate }: { celebrate: boolean }) {
         <div className="speech panel">
           <div className="speech-name">{state.settings.playerName}</div>
           <p>{message}</p>
-          {!celebrate && !overdue && refill && <button className="btn btn-sm btn-go" onClick={() => setRefillId(refill.jar.id)}>+ IT ARRIVED</button>}
-          {!celebrate && !overdue && !refill && unset && <button className="btn btn-sm" onClick={() => go({ name: 'edit', id: unset.jar.id })}>SET IT ▶</button>}
+          {!celebrate && !overdue && waiting && <button className="btn btn-sm btn-go" onClick={() => go({ name: 'coin', sourceId: waiting.id })}>+ IT ARRIVED</button>}
+          {!celebrate && !overdue && !waiting && unset && <button className="btn btn-sm" onClick={() => go({ name: 'edit', id: unset.jar.id })}>SET IT ▶</button>}
         </div>
         <Hero happy={celebrate} />
         <div className="ground" aria-hidden />
@@ -58,7 +54,7 @@ export function Home({ celebrate }: { celebrate: boolean }) {
         <Icon name="coin" size={22} /> INSERT COIN
       </button>
 
-      <Panel title={`THIS MONTH`} className="flow">
+      <Panel title="THIS MONTH ▶" className="flow" onClick={() => go({ name: 'income' })}>
         <div className="flow-row">
           <div className="flow-cell">
             <Icon name="up" size={24} />
@@ -111,7 +107,7 @@ export function Home({ celebrate }: { celebrate: boolean }) {
                 <Icon name={b.jar.icon} size={28} />
                 <span className="grow">{b.jar.name}</span>
               </button>
-              <BudgetMeter s={b} compact onRefill={() => setRefillId(b.jar.id)} />
+              <BudgetMeter s={b} compact />
             </div>
           ))}
         </Panel>
@@ -129,8 +125,16 @@ export function Home({ celebrate }: { celebrate: boolean }) {
                     <span>{b.jar.name}</span>
                     <span className={b.overdue || days <= 2 ? 'tag red' : 'tag'}>{daysLeftLabel(b.overdue ? -1 : days)}</span>
                   </div>
-                  <PixelBar value={b.progress} color={b.progress >= 1 ? '#a7f070' : '#ef7d57'} />
-                  <div className="muted"><Money v={b.balance.total} /> / <Money v={b.target} /></div>
+                  {(() => {
+                    const coming = b.expected ?? 0
+                    const covered = b.target > 0 ? (b.balance.total + coming) / b.target : 0
+                    return <>
+                      <PixelBar value={covered} color={covered >= 1 ? '#a7f070' : '#ef7d57'} />
+                      <div className="muted">
+                        <Money v={b.balance.total} />{coming > 0 && <span className="good"> + <Money v={coming} /> coming</span>} / <Money v={b.target} />
+                      </div>
+                    </>
+                  })()}
                 </div>
               </button>
             )
@@ -152,15 +156,6 @@ export function Home({ celebrate }: { celebrate: boolean }) {
         <button className="btn btn-sm" onClick={() => go({ name: 'quests' })}>ALL QUESTS ▶</button>
       </Panel>
 
-      {refillJar && (
-        <MoneyDialog title={`${refillJar.jar.name.toUpperCase()} MONEY IN`} defaultLei={refillJar.target}
-          hint="Money that comes in just for this jar. It doesn't get split across your other jars."
-          onClose={() => setRefillId(null)}
-          onConfirm={(amount, account, note) => {
-            update((s) => actions.refill(s, refillJar.jar.id, account, amount, today, note))
-            sound('jackpot'); setRefillId(null)
-          }} />
-      )}
     </div>
   )
 }

@@ -54,6 +54,27 @@ export interface Jar {
   funding?: Funding
   /** goal fără dată țintă: cât primește din fiecare încasare până atinge ținta */
   perPaycheck?: Bani
+  /** budget: la finalul perioadei, ce a rămas se mută automat la economii */
+  sweepLeftover?: boolean
+  createdAt: ISODate
+  archived?: boolean
+}
+
+/**
+ * Sursă de venit cu împărțire fixă, separată de încasările tale.
+ * Ex. părinții: 2500 lei pe lună → chirie 1870, asigurare 285, întreținere 345.
+ */
+export interface IncomeSource {
+  id: string
+  name: string
+  icon: string
+  /** suma așteptată (lei) */
+  amount: Bani
+  recurrence: Recurrence
+  /** sume fixe, în ordine; dacă vine mai puțin, se umplu pe rând */
+  splits: Allocation[]
+  /** unde merge ce depășește suma împărțirilor (implicit ultimul borcan din listă) */
+  restJarId?: string
   createdAt: ISODate
   archived?: boolean
 }
@@ -69,13 +90,17 @@ export type Transaction =
   | {
       id: string; type: 'income'; date: ISODate; account: Account; amount: Bani; allocations: Allocation[]
       note?: string; original?: { currency: Currency; amount: Bani }
-      /** venit dedicat unui singur borcan (ex. banii de mâncare), nu o încasare împărțită */
+      /** venit dintr-o sursă cu împărțire fixă (părinți, bani de mâncare), nu o încasare împărțită automat */
+      sourceId?: string
+      /** @deprecated v3: venit dedicat unui singur borcan; migrat la sourceId */
       refill?: boolean
     }
   | { id: string; type: 'spend'; date: ISODate; account: Account; jarId: string; amount: Bani; note?: string; billDue?: ISODate }
   | {
       id: string; type: 'transfer'; date: ISODate; amount: Bani; note?: string
       fromJarId: string; fromAccount: Account; toJarId: string; toAccount: Account
+      /** mutare automată a restului de buget la economii; = începutul perioadei noi */
+      sweepFor?: ISODate
     }
   | { id: string; type: 'adjust'; date: ISODate; account: Account; jarId: string; amount: Bani; note?: string }
 
@@ -88,11 +113,14 @@ export interface Settings {
   /** borcanul în care merge surplusul (Economii) */
   surplusJarId: string
   sound: boolean
+  /** încasările cash merg integral la economii, fără să fie împărțite */
+  cashToSavings: boolean
 }
 
 export interface AppState {
-  version: 3
+  version: 4
   settings: Settings
   jars: Jar[]
+  sources: IncomeSource[]
   transactions: Transaction[]
 }

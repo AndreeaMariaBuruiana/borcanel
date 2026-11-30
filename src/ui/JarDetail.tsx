@@ -12,7 +12,7 @@ import { PixelBar } from './pixel'
 
 const KIND_LABEL = { bill: 'BILL', budget: 'BUDGET', goal: 'QUEST', free: 'SAVINGS' }
 
-type Mode = null | 'pay' | 'spend' | 'move' | 'adjust' | 'refill'
+type Mode = null | 'pay' | 'spend' | 'move' | 'adjust'
 
 export function JarDetail({ id }: { id: string }) {
   const { state, statuses, today, go, back, update, sound } = useApp()
@@ -24,6 +24,8 @@ export function JarDetail({ id }: { id: string }) {
   const own = jar.kind === 'budget' && jar.funding === 'own'
   const days = s.dueDate ? daysBetween(today, s.dueDate) : null
   const history = state.transactions.filter((t) => touches(t, id)).slice(-15).reverse()
+  const feeders = state.sources.filter((x) => !x.archived && x.splits.some((sp) => sp.jarId === id))
+  const moneyIn = () => feeders[0] && go({ name: 'coin', sourceId: feeders[0].id })
 
   return (
     <div className="screen">
@@ -48,12 +50,13 @@ export function JarDetail({ id }: { id: string }) {
 
       {s.budget && s.target > 0 && (
         <Panel title={own ? 'LEFT UNTIL NEXT REFILL' : 'LEFT TO SPEND'}>
-          <BudgetMeter s={s} onRefill={() => setMode('refill')} />
+          <BudgetMeter s={s} />
           <dl className="stats">
             <dt>Schedule</dt><dd>{describeRecurrence(jar.recurrence)}</dd>
             {own
-              ? <><dt>Money comes in</dt><dd><Money v={s.target} /> on its own, not from paychecks</dd></>
+              ? <><dt>Money comes in</dt><dd>{feeders.length ? feeders.map((f) => f.name).join(', ') : <Money v={s.target} />}, not from paychecks</dd></>
               : <><dt>From next paycheck</dt><dd><Money v={s.ideal} className="gold" /> <span className="muted">({s.paychecksLeft} paychecks left)</span></dd></>}
+            {jar.sweepLeftover && <><dt>Leftover</dt><dd>goes to Savings when the period ends</dd></>}
           </dl>
         </Panel>
       )}
@@ -68,7 +71,8 @@ export function JarDetail({ id }: { id: string }) {
               <dl className="stats">
                 <dt>When</dt><dd>{describeRecurrence(jar.recurrence)}</dd>
                 {s.dueDate && <><dt>Deadline</dt><dd>{fmtDate(s.dueDate)} · {daysLeftLabel(s.overdue ? -1 : days!)}</dd></>}
-                <dt>Still needed</dt><dd><Money v={s.remaining} /></dd>
+                {(s.expected ?? 0) > 0 && <><dt>Coming from {feeders.map((f) => f.name).join(', ')}</dt><dd><Money v={s.expected!} className="good" /> before the deadline</dd></>}
+                <dt>{(s.expected ?? 0) > 0 ? 'You still need' : 'Still needed'}</dt><dd><Money v={s.remaining} /></dd>
                 <dt>From next paycheck</dt><dd><Money v={s.ideal} className="gold" />{s.dueDate && <span className="muted"> ({s.paychecksLeft} paychecks left)</span>}</dd>
               </dl>
               {s.done && <p className="good">★ QUEST COMPLETE!</p>}
@@ -101,7 +105,7 @@ export function JarDetail({ id }: { id: string }) {
 
       <div className="action-grid">
         {jar.kind === 'bill' && s.dueDate && <button className="btn btn-go" onClick={() => setMode('pay')}>✔ PAID IT</button>}
-        {own && <button className="btn btn-go" onClick={() => setMode('refill')}>+ MONEY IN</button>}
+        {feeders.length > 0 && <button className="btn btn-go" onClick={moneyIn}>+ MONEY IN</button>}
         {jar.kind !== 'bill' && <button className="btn btn-danger" onClick={() => setMode('spend')}>− SPEND</button>}
         <button className="btn" onClick={() => setMode('move')}>⇄ MOVE</button>
         <button className="btn" onClick={() => setMode('adjust')}>± ADJUST</button>
@@ -131,11 +135,6 @@ export function JarDetail({ id }: { id: string }) {
         <MoneyDialog title="SPEND" onClose={() => setMode(null)}
           onConfirm={(amount, account, note) => { update((st) => actions.spend(st, id, account, amount, today, note)); sound('pay'); setMode(null) }} />
       )}
-      {mode === 'refill' && (
-        <MoneyDialog title="MONEY IN" defaultLei={s.target} hint="Money that comes in just for this jar. It doesn't get split across your other jars."
-          onClose={() => setMode(null)}
-          onConfirm={(amount, account, note) => { update((st) => actions.refill(st, id, account, amount, today, note)); sound('jackpot'); setMode(null) }} />
-      )}
       {mode === 'adjust' && (
         <MoneyDialog title="ADJUST BALANCE" signed hint="Positive adds money you already have (e.g. a starting balance). Negative removes it." onClose={() => setMode(null)}
           onConfirm={(amount, account, note) => { update((st) => actions.adjust(st, id, account, amount, today, note ?? 'adjustment')); sound('click'); setMode(null) }} />
@@ -160,7 +159,7 @@ function HistoryRow({ t, jarId }: { t: Transaction; jarId: string }) {
   let v = 0
   let icon = 'coin'
   switch (t.type) {
-    case 'income': label = t.refill ? 'Money in' : `Paycheck (${t.account})`; v = t.allocations.find((a) => a.jarId === jarId)?.amount ?? 0; icon = 'up'; break
+    case 'income': label = t.sourceId ? (state.sources.find((x) => x.id === t.sourceId)?.name ?? 'Money in') : t.refill ? 'Money in' : `Paycheck (${t.account})`; v = t.allocations.find((a) => a.jarId === jarId)?.amount ?? 0; icon = 'up'; break
     case 'spend': label = t.billDue ? `Paid · ${fmtDate(t.billDue)}` : (t.note ?? 'Spent'); v = -t.amount; icon = 'down'; break
     case 'adjust': label = t.note ?? 'Adjustment'; v = t.amount; break
     case 'transfer':

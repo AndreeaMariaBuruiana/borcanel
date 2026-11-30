@@ -29,10 +29,11 @@ export function Sprite({ rows, palette, scale = 4, className, style, title }: {
 // ---------- Personajul principal: păr șaten, ochelari rotunzi ----------
 
 const HERO_PALETTE: Palette = {
-  H: '#4a2a1c', h: '#7a4a2e', s: '#f2c4a0', d: '#d99c7a', g: '#1a1c2c', w: '#c8f0ff', e: '#1a1c2c',
-  m: '#b13e53', c: '#ef9a8a', t: '#5d275d', T: '#3d1a3d', p: '#333c57', b: '#1a1c2c', y: '#ffcd75',
+  H: '#4a2a1c', h: '#7a4a2e', s: '#f2c4a0', d: '#d99c7a', e: '#2a1a12', E: '#7a4a2e', w: '#f4f4f4',
+  m: '#b13e53', c: '#ef9a8a', t: '#38b764', T: '#257179', p: '#333c57', b: '#1a1c2c', y: '#a7f070',
 }
 
+// ochi căprui mari, cu sclipire albă – fără ochelari
 const HERO_TOP = [
   '....HHHHHHHH....',
   '..HHhhhhhhhhHH..',
@@ -40,18 +41,18 @@ const HERO_TOP = [
   'HhhhhhhhhhhhhhhH',
   'HhhhhshhhhhshhhH',
   'HhssssssssssssHH',
-  'HhssggssssggsshH',
+  'HhsssssssssssshH',
 ]
-// lentile deschise la culoare, cu ochii ca pixeli închiși – ca să se vadă ochelarii rotunzi, nu de soare
-const EYES_OPEN = ['HhsgweggggewgshH', 'HhsgwegssgewgshH']
-const EYES_SHUT = ['HhsgwwggggwwgshH', 'HhsgeegssgeegshH']
-const HERO_FACE_LOW = ['HhssggssssggsshH', 'HhscsssddssscshH']
+const EYES_OPEN = ['HhsseesssseesshH', 'HhsswEsssswEsshH', 'HhssEEssssEEsshH']
+const EYES_SHUT = ['HhsssssssssssshH', 'HhsssssssssssshH', 'HhsseesssseesshH']
+const HERO_FACE_LOW = ['HhscsssddssscshH']
 const MOUTH = 'HhdssssmmssssdhH'
 const MOUTH_HAPPY = 'HhdssmmmmmmssdhH'
+// bluză verde, cu guler deschis la culoare
 const HERO_BODY = [
   'HhhdssssssssdhhH',
   'HhhH..dssd..HhhH',
-  'HhttttyttttttthH',
+  'HhttttyyyytttthH',
   '.HttttttttttttH.',
   '.stttttttttttts.',
   '..TTTTTTTTTTTT..',
