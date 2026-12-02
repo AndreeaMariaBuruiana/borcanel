@@ -113,3 +113,19 @@ export function countPaydays(from: ISODate, to: ISODate, paydays: number[]): num
   for (let i = 0; i < n % 7; i++) if (set.has((start + i) % 7)) count++
   return count
 }
+
+/** Toate zilele lunii din care face parte `d`. */
+export function monthDays(d: ISODate): ISODate[] {
+  const [y, m] = d.split('-').map(Number)
+  return Array.from({ length: daysInMonth(y, m) }, (_, i) => iso(y, m, i + 1))
+}
+
+/** Prima zi a lunii mutate cu `delta` luni față de luna lui `d`. */
+export function shiftMonth(d: ISODate, delta: number): ISODate {
+  const [y, m] = d.split('-').map(Number)
+  const idx = y * 12 + (m - 1) + delta
+  return iso(Math.floor(idx / 12), (idx % 12) + 1, 1)
+}
+
+/** Ultima zi a lunii lui `d`. */
+export const endOfMonth = (d: ISODate): ISODate => monthDays(d).at(-1)!

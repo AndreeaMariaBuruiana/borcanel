@@ -9,10 +9,11 @@ import { ACCOUNT_OPTIONS, daysLeftLabel, describeRecurrence, Dialog, fmtDate, Mo
 import { useApp } from './ctx'
 import { Icon, JarWithIcon } from './icons'
 import { PixelBar } from './pixel'
+import { SpendDialog } from './Spend'
 
-const KIND_LABEL = { bill: 'BILL', budget: 'BUDGET', goal: 'QUEST', free: 'SAVINGS' }
+const KIND_LABEL = { bill: 'BILL', budget: 'BUDGET', invest: 'INVEST', buffer: 'BUFFER', goal: 'QUEST', free: 'SAVINGS' }
 
-type Mode = null | 'pay' | 'spend' | 'move' | 'adjust'
+type Mode = null | 'pay' | 'spend' | 'more' | 'move' | 'adjust'
 
 export function JarDetail({ id }: { id: string }) {
   const { state, statuses, today, go, back, update, sound } = useApp()
@@ -21,11 +22,17 @@ export function JarDetail({ id }: { id: string }) {
   if (!s) return <div className="screen"><ScreenTitle>?</ScreenTitle><p>This jar doesn't exist anymore.</p></div>
   const { jar } = s
   const isSurplus = jar.id === state.settings.surplusJarId
-  const own = jar.kind === 'budget' && jar.funding === 'own'
   const days = s.dueDate ? daysBetween(today, s.dueDate) : null
   const history = state.transactions.filter((t) => touches(t, id)).slice(-15).reverse()
-  const feeders = state.sources.filter((x) => !x.archived && x.splits.some((sp) => sp.jarId === id))
-  const moneyIn = () => feeders[0] && go({ name: 'coin', sourceId: feeders[0].id })
+  const start = s.start ?? 0
+
+  const main = jar.kind === 'bill'
+    ? { label: 'PAID IT', mode: 'pay' as const, cls: 'btn-go' }
+    : jar.kind === 'buffer'
+      ? { label: 'PAY A BILL', mode: 'spend' as const, cls: 'btn-danger' }
+      : jar.kind === 'invest'
+        ? { label: 'INVESTED IT', mode: 'spend' as const, cls: 'btn-go' }
+        : { label: 'SPEND', mode: 'spend' as const, cls: 'btn-danger' }
 
   return (
     <div className="screen">
@@ -34,9 +41,9 @@ export function JarDetail({ id }: { id: string }) {
       <Panel className="jar-hero">
         <JarWithIcon fill={jar.kind === 'free' && s.target === 0 ? 0.6 : s.progress} color={jar.color} icon={jar.icon} scale={7} overdue={s.overdue && s.remaining > 0} />
         <div className="grow">
-          <span className="tag">{KIND_LABEL[jar.kind]}{own ? ' · OWN INCOME' : ''}</span>
+          <span className="tag">{KIND_LABEL[jar.kind]}</span>
           <Money v={s.balance.total} className="big gold" />
-          {s.target > 0 && !s.budget && (
+          {s.target > 0 && !s.budget && jar.kind !== 'invest' && !isSurplus && (
             <div className="muted">
               of <Money v={s.target} />{jar.currency === 'EUR' && <> ({formatMoney(jar.amount, 'EUR')})</>}
             </div>
@@ -48,20 +55,53 @@ export function JarDetail({ id }: { id: string }) {
         </div>
       </Panel>
 
+      <div className="action-row">
+        <button className={`btn ${main.cls} grow`} onClick={() => setMode(main.mode)}>{main.label}</button>
+        <button className="btn" onClick={() => setMode('more')}>MORE</button>
+      </div>
+
       {s.budget && s.target > 0 && (
-        <Panel title={own ? 'LEFT UNTIL NEXT REFILL' : 'LEFT TO SPEND'}>
+        <Panel title="LEFT TO SPEND">
           <BudgetMeter s={s} />
           <dl className="stats">
             <dt>Schedule</dt><dd>{describeRecurrence(jar.recurrence)}</dd>
-            {own
-              ? <><dt>Money comes in</dt><dd>{feeders.length ? feeders.map((f) => f.name).join(', ') : <Money v={s.target} />}, not from paychecks</dd></>
-              : <><dt>From next paycheck</dt><dd><Money v={s.ideal} className="gold" /> <span className="muted">({s.paychecksLeft} paychecks left)</span></dd></>}
-            {jar.sweepLeftover && <><dt>Leftover</dt><dd>goes to Savings when the period ends</dd></>}
+            <dt>From next paycheck</dt><dd><Money v={s.ideal} className="gold" /> <span className="muted">({s.paychecksLeft} paychecks left)</span></dd>
+            {jar.sweepLeftover && <><dt>Leftover</dt><dd>goes to the jars that need it most, the rest to Savings</dd></>}
           </dl>
         </Panel>
       )}
 
-      {!s.budget && jar.kind !== 'free' && (
+      {jar.kind === 'invest' && (
+        <Panel title="THIS PERIOD">
+          {s.target === 0 ? (
+            <p className="warn">No target set yet. <button className="btn btn-sm" onClick={() => go({ name: 'edit', id })}>SET IT</button></p>
+          ) : (
+            <>
+              <PixelBar value={s.progress} color={jar.color} segments={16} />
+              <dl className="stats">
+                <dt>Put aside</dt><dd><Money v={s.period?.funded ?? 0} /> of <Money v={s.target} /></dd>
+                <dt>Schedule</dt><dd>{describeRecurrence(jar.recurrence)}</dd>
+                <dt>From next paycheck</dt><dd><Money v={s.ideal} className="gold" /> <span className="muted">({s.paychecksLeft} paychecks left)</span></dd>
+                <dt>After that</dt><dd>everything extra goes to Savings</dd>
+              </dl>
+              {s.done && <p className="good">Target reached for this period!</p>}
+            </>
+          )}
+        </Panel>
+      )}
+
+      {jar.kind === 'buffer' && (
+        <Panel title="BUFFER">
+          <PixelBar value={s.progress} color={jar.color} segments={16} />
+          <dl className="stats">
+            <dt>Kept at</dt><dd><Money v={s.target} /></dd>
+            <dt>Missing</dt><dd><Money v={s.remaining} className={s.remaining > 0 ? 'warn' : 'good'} /></dd>
+          </dl>
+          <p className="muted small">Pay bills from here. Whatever you take out gets refilled from your next paychecks, before anything else.</p>
+        </Panel>
+      )}
+
+      {(jar.kind === 'bill' || jar.kind === 'goal') && (
         <Panel title="STATUS">
           {s.target === 0 ? (
             <p className="warn">No amount set yet. <button className="btn btn-sm" onClick={() => go({ name: 'edit', id })}>SET IT</button></p>
@@ -71,11 +111,10 @@ export function JarDetail({ id }: { id: string }) {
               <dl className="stats">
                 <dt>When</dt><dd>{describeRecurrence(jar.recurrence)}</dd>
                 {s.dueDate && <><dt>Deadline</dt><dd>{fmtDate(s.dueDate)} · {daysLeftLabel(s.overdue ? -1 : days!)}</dd></>}
-                {(s.expected ?? 0) > 0 && <><dt>Coming from {feeders.map((f) => f.name).join(', ')}</dt><dd><Money v={s.expected!} className="good" /> before the deadline</dd></>}
-                <dt>{(s.expected ?? 0) > 0 ? 'You still need' : 'Still needed'}</dt><dd><Money v={s.remaining} /></dd>
+                <dt>Still needed</dt><dd><Money v={s.remaining} /></dd>
                 <dt>From next paycheck</dt><dd><Money v={s.ideal} className="gold" />{s.dueDate && <span className="muted"> ({s.paychecksLeft} paychecks left)</span>}</dd>
               </dl>
-              {s.done && <p className="good">★ QUEST COMPLETE!</p>}
+              {s.done && <p className="good">QUEST COMPLETE!</p>}
             </>
           )}
         </Panel>
@@ -84,6 +123,7 @@ export function JarDetail({ id }: { id: string }) {
       {isSurplus && (
         <Panel title="SAVINGS">
           <p className="muted">Everything left over after your jars get their share lands here automatically.</p>
+          {start > 0 && <p>Plus your starting money: <Money v={start} /> <span className="muted">(not in any jar). Total: <Money v={s.balance.total + start} className="gold" /></span></p>}
           {s.target > 0 && <><PixelBar value={s.progress} color="#ffcd75" segments={16} /><p>Target: <Money v={s.target} /> · {Math.round(s.progress * 100)}%</p></>}
           <button className="btn btn-sm" onClick={() => go({ name: 'edit', id })}>{s.target > 0 ? 'CHANGE TARGET' : 'SET A TARGET'}</button>
         </Panel>
@@ -103,26 +143,27 @@ export function JarDetail({ id }: { id: string }) {
         </Panel>
       )}
 
-      <div className="action-grid">
-        {jar.kind === 'bill' && s.dueDate && <button className="btn btn-go" onClick={() => setMode('pay')}>✔ PAID IT</button>}
-        {feeders.length > 0 && <button className="btn btn-go" onClick={moneyIn}>+ MONEY IN</button>}
-        {jar.kind !== 'bill' && <button className="btn btn-danger" onClick={() => setMode('spend')}>− SPEND</button>}
-        <button className="btn" onClick={() => setMode('move')}>⇄ MOVE</button>
-        <button className="btn" onClick={() => setMode('adjust')}>± ADJUST</button>
-        {!isSurplus && <button className="btn" onClick={() => go({ name: 'edit', id })}>✎ EDIT</button>}
-        {!isSurplus && (
-          <button className="btn btn-ghost" onClick={() => {
-            if (confirm(`Archive "${jar.name}"? Its history stays in the log.`)) { update((st) => actions.archiveJar(st, id)); back() }
-          }}>✖ ARCHIVE</button>
-        )}
-      </div>
-
       {history.length > 0 && (
         <Panel title="HISTORY">
           {history.map((t) => <HistoryRow key={t.id} t={t} jarId={id} />)}
         </Panel>
       )}
 
+      {mode === 'more' && (
+        <Dialog title={jar.name.toUpperCase()} onClose={() => setMode(null)}>
+          <div className="menu">
+            <button className="btn" onClick={() => setMode('move')}>MOVE TO ANOTHER JAR</button>
+            <button className="btn" onClick={() => setMode('adjust')}>FIX THE BALANCE</button>
+            {!isSurplus && <button className="btn" onClick={() => go({ name: 'edit', id })}>EDIT JAR</button>}
+            {!isSurplus && (
+              <button className="btn btn-ghost" onClick={() => {
+                if (confirm(`Archive "${jar.name}"? Its history stays in the log.`)) { update((st) => actions.archiveJar(st, id)); back() }
+              }}>ARCHIVE</button>
+            )}
+            <button className="btn btn-ghost" onClick={() => setMode(null)}>CLOSE</button>
+          </div>
+        </Dialog>
+      )}
       {mode === 'pay' && (
         <MoneyDialog title={`PAY ${jar.name.toUpperCase()}`} defaultLei={s.target} hint={s.dueDate ? `For the ${fmtDate(s.dueDate)} due date` : undefined}
           onClose={() => setMode(null)}
@@ -131,12 +172,9 @@ export function JarDetail({ id }: { id: string }) {
             sound('pay'); setMode(null)
           }} />
       )}
-      {mode === 'spend' && (
-        <MoneyDialog title="SPEND" onClose={() => setMode(null)}
-          onConfirm={(amount, account, note) => { update((st) => actions.spend(st, id, account, amount, today, note)); sound('pay'); setMode(null) }} />
-      )}
+      {mode === 'spend' && <SpendDialog jarId={id} title={main.label} onClose={() => setMode(null)} />}
       {mode === 'adjust' && (
-        <MoneyDialog title="ADJUST BALANCE" signed hint="Positive adds money you already have (e.g. a starting balance). Negative removes it." onClose={() => setMode(null)}
+        <MoneyDialog title="FIX THE BALANCE" signed hint="Positive adds money you already have. Negative removes it. Use this only to correct mistakes." onClose={() => setMode(null)}
           onConfirm={(amount, account, note) => { update((st) => actions.adjust(st, id, account, amount, today, note ?? 'adjustment')); sound('click'); setMode(null) }} />
       )}
       {mode === 'move' && <MoveDialog fromId={id} onClose={() => setMode(null)} />}
@@ -159,13 +197,13 @@ function HistoryRow({ t, jarId }: { t: Transaction; jarId: string }) {
   let v = 0
   let icon = 'coin'
   switch (t.type) {
-    case 'income': label = t.sourceId ? (state.sources.find((x) => x.id === t.sourceId)?.name ?? 'Money in') : t.refill ? 'Money in' : `Paycheck (${t.account})`; v = t.allocations.find((a) => a.jarId === jarId)?.amount ?? 0; icon = 'up'; break
+    case 'income': label = `Paycheck (${t.account})`; v = t.allocations.find((a) => a.jarId === jarId)?.amount ?? 0; icon = 'up'; break
     case 'spend': label = t.billDue ? `Paid · ${fmtDate(t.billDue)}` : (t.note ?? 'Spent'); v = -t.amount; icon = 'down'; break
     case 'adjust': label = t.note ?? 'Adjustment'; v = t.amount; break
     case 'transfer':
-      if (t.fromJarId === t.toJarId) { label = `${t.fromAccount} → ${t.toAccount}`; v = 0 }
-      else if (t.fromJarId === jarId) { label = `→ ${name(t.toJarId)}`; v = -t.amount }
-      else { label = `← ${name(t.fromJarId)}`; v = t.amount }
+      if (t.fromJarId === t.toJarId) { label = `${t.fromAccount} to ${t.toAccount}`; v = 0 }
+      else if (t.fromJarId === jarId) { label = t.cover ? `Covered ${name(t.toJarId)} overspend` : `To ${name(t.toJarId)}`; v = -t.amount }
+      else { label = t.cover ? `Cover from ${name(t.fromJarId)}` : t.sweepFor ? `Leftover from ${name(t.fromJarId)}` : `From ${name(t.fromJarId)}`; v = t.amount }
   }
   return (
     <div className="hist-row">
@@ -204,11 +242,13 @@ export function MoneyDialog({ title, hint, defaultLei, signed, onClose, onConfir
   )
 }
 
+/** Mută bani dintr-un borcan în altul, pe același cont (card la card, cash la cash). */
 function MoveDialog({ fromId, onClose }: { fromId: string; onClose: () => void }) {
   const { state, statuses, today, update, sound } = useApp()
-  const [toId, setToId] = useState(statuses.find((s) => s.jar.id !== fromId)?.jar.id ?? fromId)
-  const [fromAcc, setFromAcc] = useState<Account>('card')
-  const [toAcc, setToAcc] = useState<Account>('card')
+  const targets = statuses.filter((s) => s.jar.id !== fromId)
+  const from = statuses.find((s) => s.jar.id === fromId)
+  const [toId, setToId] = useState(targets[0]?.jar.id ?? '')
+  const [account, setAccount] = useState<Account>('card')
   const [raw, setRaw] = useState('')
   const value = parseAmount(raw)
   const toJar = state.jars.find((j) => j.id === toId)
@@ -216,19 +256,21 @@ function MoveDialog({ fromId, onClose }: { fromId: string; onClose: () => void }
     <Dialog title="MOVE MONEY" onClose={onClose}>
       <label className="field">To jar
         <select value={toId} onChange={(e) => setToId(e.target.value)}>
-          {statuses.map((s) => <option key={s.jar.id} value={s.jar.id}>{s.jar.name}{s.jar.id === fromId ? ' (same jar – swap card/cash)' : ''}</option>)}
+          {targets.map((s) => <option key={s.jar.id} value={s.jar.id}>{s.jar.name}</option>)}
         </select>
       </label>
+      <div className="field">Which money
+        <Toggle value={account} onChange={setAccount} options={ACCOUNT_OPTIONS} />
+        <span className="muted small">Available: <Money v={from?.balance[account] ?? 0} /></span>
+      </div>
       <label className="field">Amount (lei)
         <input inputMode="decimal" value={raw} onChange={(e) => setRaw(e.target.value)} />
       </label>
       {toJar?.currency === 'EUR' && value > 0 && <p className="muted">≈ {formatMoney(fromLei(value, 'EUR', state.settings), 'EUR')}</p>}
-      <div className="field">From <Toggle value={fromAcc} onChange={setFromAcc} options={ACCOUNT_OPTIONS} /></div>
-      <div className="field">To <Toggle value={toAcc} onChange={setToAcc} options={ACCOUNT_OPTIONS} /></div>
       <div className="dialog-actions">
         <button className="btn btn-ghost" onClick={onClose}>BACK</button>
-        <button className="btn btn-go" disabled={value <= 0 || (toId === fromId && fromAcc === toAcc)} onClick={() => {
-          update((st) => actions.transfer(st, { jarId: fromId, account: fromAcc }, { jarId: toId, account: toAcc }, value, today))
+        <button className="btn btn-go" disabled={value <= 0 || !toId} onClick={() => {
+          update((st) => actions.transfer(st, { jarId: fromId, account }, { jarId: toId, account }, value, today))
           sound('coin'); onClose()
         }}>MOVE</button>
       </div>

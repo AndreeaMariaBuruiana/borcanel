@@ -8,12 +8,13 @@ import { daysLeftLabel, Dialog, Money, Panel, ScreenTitle } from './common'
 import { useApp } from './ctx'
 import { Icon, JarWithIcon } from './icons'
 
-const KIND_ORDER = { free: 0, bill: 1, budget: 2, goal: 3 } as const
+const KIND_ORDER = { free: 0, buffer: 1, bill: 2, budget: 3, invest: 4, goal: 5 } as const
 
 export function Inventory({ account }: { account: Account }) {
   const { state, statuses, today, go, update, sound } = useApp()
-  const totals = useMemo(() => accountTotals(jarBalances(state.transactions)), [state.transactions])
+  const totals = useMemo(() => accountTotals(jarBalances(state.transactions), state.settings), [state.transactions, state.settings])
   const [deposit, setDeposit] = useState(false)
+  const start = account === 'card' ? state.settings.startCard : state.settings.startCash
 
   const jars = [...statuses]
     .filter((s) => account === 'card' || s.balance.cash !== 0)
@@ -28,11 +29,12 @@ export function Inventory({ account }: { account: Account }) {
         <div>
           <div className="label">TOTAL {account === 'card' ? 'ON CARD' : 'IN CASH'}</div>
           <Money v={totals[account]} className="big gold" />
+          {start > 0 && <div className="muted small">incl. <Money v={start} /> starting money, kept outside the jars</div>}
         </div>
       </Panel>
 
       {account === 'cash' && (
-        <button className="btn" disabled={totals.cash <= 0} onClick={() => setDeposit(true)}>⇄ DEPOSIT CASH TO CARD</button>
+        <button className="btn" disabled={totals.cash <= 0} onClick={() => setDeposit(true)}>DEPOSIT CASH TO CARD</button>
       )}
 
       <div className="inv-grid">
@@ -67,8 +69,9 @@ function JarTile({ s, account, today, onClick }: { s: JarStatus; account: Accoun
   let alert = false
   if (s.jar.kind === 'free') tag = 'SURPLUS'
   else if (s.target === 0) { tag = 'SET ME'; alert = true }
-  else if (s.budget?.refillPending) { tag = 'REFILL?'; alert = true }
   else if (s.budget) tag = s.budget.left < 0 ? 'OVER!' : `${Math.round(s.progress * 100)}% LEFT`
+  else if (s.jar.kind === 'invest') tag = `${Math.round(s.progress * 100)}% DONE`
+  else if (s.jar.kind === 'buffer') { tag = `${Math.round(s.progress * 100)}% FULL`; alert = s.progress < 1 }
   else if (days !== null) { tag = daysLeftLabel(s.overdue ? -1 : days); alert = s.overdue }
   else if (s.jar.kind === 'goal') tag = `${Math.round(s.progress * 100)}%`
   const overdue = s.overdue && s.remaining > 0

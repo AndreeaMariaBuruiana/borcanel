@@ -78,6 +78,9 @@ export const ICONS: Record<string, IconDef> = {
   sword: { label: 'Bills', rows: [
     '..........kk', '.........kWk', '........kWk.', '.......kWk..', '......kWk...', '.kk..kWk....',
     '..kkkWk.....', '...kYk......', '..kkkYk.....', '.kOk..kk....', 'kOk.........', '.k..........'] },
+  calendar: { label: 'Calendar', rows: [
+    '............', '.kk.kkkk.kk.', 'kRRkRRRRkRRk', 'kRRRRRRRRRRk', 'kkkkkkkkkkkk', 'kWWWWWWWWWWk',
+    'kWYWWYWWYWWk', 'kWWWWWWWWWWk', 'kWYWWYWWOOWk', 'kWWWWWWWOOWk', 'kkkkkkkkkkkk', '............'] },
   up: { label: 'In', pal: { X: '#a7f070' }, rows: [
     '.....kk.....', '....kXXk....', '...kXXXXk...', '..kXXXXXXk..', '.kXXXXXXXXk.', 'kkkkXXXXkkkk',
     '...kXXXXk...', '...kXXXXk...', '...kXXXXk...', '...kkkkkk...', '............', '............'] },

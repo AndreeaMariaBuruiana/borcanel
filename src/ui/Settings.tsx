@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { actions, exportBackup, initialState, parseBackup } from '../domain/store'
 import type { Settings as S, Transaction } from '../domain/types'
+import { parseAmount } from '../domain/money'
 import { fmtDate, Money, Panel, ScreenTitle, WEEKDAYS_SHORT } from './common'
 import { useApp } from './ctx'
 import { Icon } from './icons'
@@ -28,8 +29,22 @@ export function Settings() {
         <label className="field">Name<input value={state.settings.playerName} maxLength={14} onChange={(e) => set({ playerName: e.target.value })} /></label>
       </Panel>
 
+      <Panel title="STARTING MONEY">
+        <p className="muted">Money you already have that is NOT split into jars. It is never used to cover overspending (it's your emergency cushion), but it counts toward your Savings target.</p>
+        <div className="field-row">
+          <label className="field grow">On card (lei)
+            <input inputMode="decimal" defaultValue={state.settings.startCard ? state.settings.startCard / 100 : ''} placeholder="0"
+              onBlur={(e) => set({ startCard: parseAmount(e.target.value) })} />
+          </label>
+          <label className="field grow">In cash (lei)
+            <input inputMode="decimal" defaultValue={state.settings.startCash ? state.settings.startCash / 100 : ''} placeholder="0"
+              onBlur={(e) => set({ startCash: parseAmount(e.target.value) })} />
+          </label>
+        </div>
+      </Panel>
+
       <Panel title="PAYDAYS">
-        <p className="muted">The days money comes in. Each paycheck puts aside a share based on how many more paychecks arrive before each deadline.</p>
+        <p className="muted">The days money usually comes in. Sessions you plan in the calendar take over for the days they cover. Each paycheck puts aside a share based on how many more paychecks arrive before each deadline.</p>
         <div className="days">
           {[1, 2, 3, 4, 5, 6, 0].map((d) => (
             <button key={d} className={`day ${paydays.includes(d) ? 'on' : ''}`} onClick={() => { sound('click'); toggleDay(d) }}>{WEEKDAYS_SHORT[d]}</button>
@@ -43,7 +58,7 @@ export function Settings() {
       <Panel title="CASH">
         <p className="muted">When on, cash you earn skips the split and goes straight to Savings. Bills are paid from your card.</p>
         <button className="btn" onClick={() => set({ cashToSavings: !state.settings.cashToSavings })}>
-          {state.settings.cashToSavings ? '✔ CASH → SAVINGS' : '✖ CASH IS SPLIT LIKE CARD'}
+          {state.settings.cashToSavings ? 'ON: CASH GOES TO SAVINGS' : 'OFF: CASH IS SPLIT LIKE CARD'}
         </button>
       </Panel>
 
@@ -54,7 +69,7 @@ export function Settings() {
       </Panel>
 
       <Panel title="SOUND">
-        <button className="btn" onClick={() => set({ sound: !state.settings.sound })}>{state.settings.sound ? '♪ ON' : '✖ OFF'}</button>
+        <button className="btn" onClick={() => set({ sound: !state.settings.sound })}>{state.settings.sound ? 'SOUND ON' : 'SOUND OFF'}</button>
       </Panel>
 
       <Panel title="SAVE / LOAD">
@@ -84,7 +99,7 @@ export function Settings() {
       <Panel title="DANGER ZONE">
         <button className="btn btn-danger" onClick={() => {
           if (confirm('Delete ALL your data? Save a backup first.') && confirm('Are you sure? This can\'t be undone.')) replace(initialState(today))
-        }}>✖ NEW GAME</button>
+        }}>NEW GAME</button>
       </Panel>
     </div>
   )
@@ -98,11 +113,16 @@ function LogRow({ t, onDelete }: { t: Transaction; onDelete: () => void }) {
   let icon = 'coin'
   switch (t.type) {
     case 'income':
-      label = t.sourceId ? `${state.sources.find((x) => x.id === t.sourceId)?.name ?? 'Source'} money in` : t.refill ? `${name(t.allocations[0]?.jarId)} money in` : `Paycheck · ${t.account}`
+      label = `Paycheck · ${t.account}`
       if (t.note) label += ` · ${t.note}`
       v = t.amount; icon = 'up'; break
     case 'spend': label = `${name(t.jarId)}${t.note ? ` · ${t.note}` : ''}`; v = -t.amount; icon = 'down'; break
-    case 'transfer': label = t.sweepFor ? `★ ${name(t.fromJarId)} leftover → ${name(t.toJarId)}` : `${name(t.fromJarId)} ${t.fromAccount} → ${name(t.toJarId)} ${t.toAccount}`; v = t.amount; break
+    case 'transfer':
+      label = t.sweepFor ? `${name(t.fromJarId)} leftover to ${name(t.toJarId)}`
+        : t.cover ? `${name(t.fromJarId)} covered ${name(t.toJarId)} overspend`
+          : t.fromJarId === t.toJarId ? `${name(t.fromJarId)} ${t.fromAccount} to ${t.toAccount}`
+            : `${name(t.fromJarId)} to ${name(t.toJarId)} (${t.fromAccount})`
+      v = t.amount; break
     case 'adjust': label = `Adjust ${name(t.jarId)}`; v = t.amount; break
   }
   return (
@@ -111,7 +131,7 @@ function LogRow({ t, onDelete }: { t: Transaction; onDelete: () => void }) {
       <span className="muted">{fmtDate(t.date)}</span>
       <span className="grow">{label}</span>
       <Money v={v} className={t.type === 'income' ? 'good' : ''} />
-      <button className="btn btn-sm btn-ghost" onClick={onDelete} aria-label="Delete">✖</button>
+      <button className="btn btn-sm btn-ghost" onClick={onDelete} aria-label="Delete">DEL</button>
     </div>
   )
 }

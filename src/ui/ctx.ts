@@ -1,17 +1,16 @@
 import { createContext, useContext } from 'react'
 import type { JarStatus } from '../domain/engine'
-import type { AppState, ISODate } from '../domain/types'
+import type { AppState, Bani, ISODate, JarKind } from '../domain/types'
 
 export type Route =
   | { name: 'home' }
   | { name: 'card' }
   | { name: 'cash' }
   | { name: 'quests' }
+  | { name: 'plan' }
   | { name: 'jar'; id: string }
-  | { name: 'edit'; id?: string; kind?: 'bill' | 'budget' | 'goal' }
-  | { name: 'coin'; sourceId?: string }
-  | { name: 'income' }
-  | { name: 'source'; id?: string }
+  | { name: 'edit'; id?: string; kind?: Exclude<JarKind, 'free'> }
+  | { name: 'coin'; amount?: Bani; date?: ISODate; note?: string }
   | { name: 'settings' }
 
 export interface Ctx {

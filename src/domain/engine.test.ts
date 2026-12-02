@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { countPaydays, nextOccurrence, prevOccurrence } from './dates'
 import {
-  accountTotals, allStatuses, monthFlow, averageNeedPerPaycheck, jarBalances, jarStatus, partsProgress,
-  planAllocation, planForIncome, planToAllocations, splitProportional,
+  accountTotals, allStatuses, monthFlow, averageNeedPerPaycheck, incomeDaysBetween, jarBalances, jarStatus, partsProgress,
+  pendingSweeps, planAllocation, planForIncome, planOverspend, planToAllocations, splitProportional,
 } from './engine'
 import { lei } from './money'
-import { expectedFromSources, pendingSweeps, sourceStatus, splitSourceIncome } from './sources'
-import type { AppState, IncomeSource, Jar, Transaction } from './types'
+import { monthSummary, projectSessions } from './plan'
+import { actions, migrate } from './store'
+import type { AppState, Jar, Transaction } from './types'
 
 const base = { color: '#ffcd75', currency: 'RON' as const, icon: 'jar', createdAt: '2026-11-01' }
 const savings: Jar = { ...base, id: 'eco', name: 'Economii', kind: 'free', amount: 0, priority: 'flexible' }
@@ -18,9 +19,9 @@ const WEEKDAYS = [1, 2, 3, 4, 5]
 
 function state(jars: Jar[], transactions: Transaction[] = [], paydays = WEEKLY_MON): AppState {
   return {
-    version: 4,
-    settings: { playerName: 'Eu', paydays, eurRate: 5, surplusJarId: 'eco', sound: false, cashToSavings: true },
-    sources: [],
+    version: 5,
+    settings: { playerName: 'Eu', paydays, eurRate: 5, surplusJarId: 'eco', sound: false, cashToSavings: true, startCard: 0, startCash: 0 },
+    sessions: [],
     jars: [savings, ...jars],
     transactions,
   }
@@ -162,30 +163,6 @@ describe('cash și card', () => {
 })
 
 describe('bugete care se golesc', () => {
-  const food: Jar = {
-    ...base, id: 'food', name: 'Food', kind: 'budget', funding: 'own', amount: lei(1000),
-    recurrence: { kind: 'monthly', dayOfMonth: 5 }, priority: 'important',
-  }
-
-  it('venit propriu: până la refill cere „a intrat?”, iar încasările nu-l alimentează', () => {
-    const s = state([food])
-    const st = jarStatus(food, s, '2026-12-08')
-    expect(st.budget?.refillPending).toBe(true)
-    expect(st.ideal).toBe(0)
-    expect(st.dueDate).toBe('2027-01-05')
-  })
-
-  it('venit propriu: după refill, bara scade cu fiecare cheltuială', () => {
-    const s = state([food], [
-      { id: 'r', type: 'income', refill: true, account: 'card', date: '2026-12-05', amount: lei(1000), allocations: [{ jarId: 'food', amount: lei(1000) }] },
-      { id: 'a', type: 'spend', account: 'card', date: '2026-12-06', jarId: 'food', amount: lei(150) },
-      { id: 'b', type: 'spend', account: 'cash', date: '2026-12-07', jarId: 'food', amount: lei(100) },
-    ])
-    const st = jarStatus(food, s, '2026-12-08')
-    expect(st.budget).toMatchObject({ refillPending: false, spent: lei(250), left: lei(750) })
-    expect(st.progress).toBe(0.75)
-  })
-
   it('buget săptămânal din încasări: „left” = suma propusă minus ce ai cheltuit săptămâna asta', () => {
     const fun: Jar = { ...base, id: 'fun', name: 'Fun', kind: 'budget', amount: lei(300), recurrence: { kind: 'weekly', weekday: 1 }, priority: 'important' }
     const s = state([fun], [
@@ -228,66 +205,156 @@ describe('IN / OUT pe lună', () => {
   })
 })
 
-describe('situația reală: bani de la părinți + diferența la întreținere', () => {
-  const rent: Jar = { ...base, id: 'rent', name: 'Rent', kind: 'bill', amount: lei(1870), recurrence: { kind: 'monthly', dayOfMonth: 5 }, priority: 'essential' }
-  const ins: Jar = { ...base, id: 'ins', name: 'Insurance', kind: 'bill', amount: lei(285), recurrence: { kind: 'monthly', dayOfMonth: 10 }, priority: 'essential' }
-  const util: Jar = { ...base, id: 'util', name: 'Utilities', kind: 'bill', amount: lei(550), recurrence: { kind: 'monthly', dayOfMonth: 25 }, priority: 'essential' }
-  const parents: IncomeSource = {
-    id: 'par', name: 'Parents', icon: 'heart', amount: lei(2500), recurrence: { kind: 'monthly', dayOfMonth: 1 }, createdAt: '2026-11-01',
-    splits: [{ jarId: 'rent', amount: lei(1870) }, { jarId: 'ins', amount: lei(285) }, { jarId: 'util', amount: lei(345) }],
-  }
-  // facturile din noiembrie sunt plătite
-  const paidNovember: Transaction[] = [
-    { id: 'pr', type: 'spend', account: 'card', date: '2026-11-05', jarId: 'rent', amount: 0, billDue: '2026-11-05' },
-    { id: 'pi', type: 'spend', account: 'card', date: '2026-11-10', jarId: 'ins', amount: 0, billDue: '2026-11-10' },
-    { id: 'pu', type: 'spend', account: 'card', date: '2026-11-25', jarId: 'util', amount: 0, billDue: '2026-11-25' },
-    { id: 'gotNov', type: 'income', sourceId: 'par', account: 'card', date: '2026-11-01', amount: lei(2500), allocations: [] },
-  ]
-  const mk = (txs: Transaction[] = []) => ({ ...state([rent, ins, util], [...paidNovember, ...txs], WEEKDAYS), sources: [parents] })
+describe('rezervă (buffer) și investiții', () => {
+  const util: Jar = { ...base, id: 'util', name: 'Utilities', kind: 'buffer', amount: lei(500), priority: 'essential' }
+  const inv: Jar = { ...base, id: 'inv', name: 'Investing', kind: 'invest', amount: lei(100), recurrence: { kind: 'weekly', weekday: 1 }, priority: 'important' }
 
-  it('împarte cei 2500 fix; ce e în plus merge la ultimul borcan', () => {
-    expect(splitSourceIncome(parents, lei(2500))).toEqual([
-      { jarId: 'rent', amount: lei(1870) }, { jarId: 'ins', amount: lei(285) }, { jarId: 'util', amount: lei(345) },
-    ])
-    expect(splitSourceIncome(parents, lei(2600)).find((a) => a.jarId === 'util')?.amount).toBe(lei(445))
-    expect(splitSourceIncome(parents, lei(2000))).toEqual([{ jarId: 'rent', amount: lei(1870) }, { jarId: 'ins', amount: lei(130) }])
-  })
-
-  it('știe când urmează banii de la părinți', () => {
-    const st = sourceStatus(parents, mk().transactions, '2026-11-30')
-    expect(st.pending).toBe(false)
-    expect(st.nextArrival).toBe('2026-12-01')
-    expect(sourceStatus(parents, mk().transactions, '2026-12-03').pending).toBe(true)
-  })
-
-  it('chiria și asigurarea nu cer nimic din încasările tale (le acoperă părinții)', () => {
-    const s = mk()
-    expect(jarStatus(rent, s, '2026-11-30').ideal).toBe(0)
-    expect(jarStatus(ins, s, '2026-11-30').ideal).toBe(0)
-  })
-
-  it('la întreținere ceri din încasări doar diferența (550 - 345 = 205)', () => {
-    const s = mk()
-    expect(expectedFromSources('util', '2026-12-25', s, '2026-11-30')).toBe(lei(345))
-    const st = jarStatus(util, s, '2026-11-30')
-    expect(st.remaining).toBe(lei(205))
-    expect(st.paychecksLeft).toBe(19)
-    expect(st.ideal).toBe(lei(10.79))
-  })
-
-  it('media pe zi scade ce plătesc părinții: rămân doar cei 205 lei din întreținere', () => {
-    const s = mk()
-    // (550 - 345) lei pe lună, pe 5 zile de încasare pe săptămână
-    expect(averageNeedPerPaycheck(allStatuses(s, '2026-11-30'), s.settings, s.sources)).toBe(Math.round((20500 * 7 * 12) / 365.25 / 5))
-  })
-
-  it('după ce intră banii de la părinți, diferența rămâne aceeași', () => {
-    const got = splitSourceIncome(parents, lei(2500))
-    const s = mk([{ id: 'gotDec', type: 'income', sourceId: 'par', account: 'card', date: '2026-12-01', amount: lei(2500), allocations: got }])
+  it('buffer-ul cere tot ce-i lipsește, din prima încasare', () => {
+    const s = state([util], [{ id: 'p', type: 'spend', account: 'card', date: '2026-12-01', jarId: 'util', amount: lei(180) }])
     const st = jarStatus(util, s, '2026-12-02')
-    expect(st.balance.total).toBe(lei(345))
-    expect(st.expected).toBe(0)
-    expect(st.remaining).toBe(lei(205))
+    expect(st.remaining).toBe(lei(680)) // era gol (0), a plătit 180 => -180, până la 500
+    expect(st.ideal).toBe(lei(680))
+  })
+
+  it('invest: 100 pe săptămână, eșalonat pe încasările rămase; peste țintă => restul la economii', () => {
+    const s = state([inv], [
+      { id: 'i', type: 'income', account: 'card', date: '2026-11-30', amount: lei(50), allocations: [{ jarId: 'inv', amount: lei(40) }, { jarId: 'eco', amount: lei(10) }] },
+    ], WEEKDAYS)
+    const st = jarStatus(inv, s, '2026-12-02')
+    expect(st.period?.funded).toBe(lei(40))
+    expect(st.ideal).toBe(lei(20)) // 60 rămași / 3 încasări (mi, j, v)
+    const plan = planAllocation(lei(200), allStatuses(s, '2026-12-02'), s.settings)
+    expect(plan.lines.find((l) => l.jarId === 'inv')?.amount).toBe(lei(20))
+    expect(plan.surplus).toBe(lei(180))
+  })
+})
+
+describe('banii de start', () => {
+  it('apar în totalul cardului / cash-ului și contează la ținta de economii, dar nu sunt în borcan', () => {
+    const s = state([])
+    s.settings = { ...s.settings, startCard: lei(1000), startCash: lei(200) }
+    s.jars = [{ ...savings, amount: lei(2000) }]
+    s.transactions = [{ id: 'a', type: 'adjust', account: 'card', date: '2026-12-01', jarId: 'eco', amount: lei(300) }]
+    expect(accountTotals(jarBalances(s.transactions), s.settings)).toEqual({ card: lei(1300), cash: lei(200), total: lei(1500) })
+    const st = jarStatus(s.jars[0], s, '2026-12-02')
+    expect(st.balance.total).toBe(lei(300))
+    expect(st.progress).toBe(0.75) // (300 + 1200) / 2000
+  })
+})
+
+describe('depășirea bugetului', () => {
+  const fun: Jar = { ...base, id: 'fun', name: 'Spending', kind: 'budget', amount: lei(300), recurrence: { kind: 'weekly', weekday: 1 }, priority: 'important' }
+  const inv: Jar = { ...base, id: 'inv', name: 'Investing', kind: 'invest', amount: lei(100), recurrence: { kind: 'weekly', weekday: 1 }, priority: 'important' }
+  const util: Jar = { ...base, id: 'util', name: 'Utilities', kind: 'buffer', amount: lei(500), priority: 'essential' }
+  const digi: Jar = { ...base, id: 'digi', name: 'Digi', kind: 'bill', amount: lei(60), recurrence: { kind: 'monthly', dayOfMonth: 20 }, priority: 'essential' }
+  const fill = (jarId: string, amount: number, account: 'card' | 'cash' = 'card'): Transaction => ({ id: `f-${jarId}-${account}`, type: 'adjust', account, date: '2026-11-30', jarId, amount })
+  const mk = (extra: Transaction[] = []) => state([fun, inv, util, claude, digi], [
+    { id: 'i', type: 'income', account: 'card', date: '2026-11-30', amount: lei(300), allocations: [{ jarId: 'fun', amount: lei(300) }] },
+    fill('eco', lei(300)), fill('inv', lei(100)), fill('util', lei(500)), fill('claude', lei(120)), fill('digi', lei(60)),
+    ...extra,
+  ])
+
+  it('în limita bugetului nu se ia nimic de nicăieri', () => {
+    const s = mk()
+    expect(planOverspend('fun', 'card', lei(250), allStatuses(s, '2026-12-02'))).toEqual({ excess: 0, draws: [], uncovered: 0 })
+  })
+
+  it('diferența se ia proporțional din Savings și Investing, facturile rămân neatinse', () => {
+    const s = mk()
+    const plan = planOverspend('fun', 'card', lei(380), allStatuses(s, '2026-12-02'))
+    expect(plan.excess).toBe(lei(80))
+    expect(plan.draws).toEqual([{ jarId: 'eco', amount: lei(60) }, { jarId: 'inv', amount: lei(20) }])
+  })
+
+  it('dacă nu ajung, ia din rezervă, apoi din factura cu scadența cea mai îndepărtată', () => {
+    const s = mk()
+    const plan = planOverspend('fun', 'card', lei(300 + 400 + 500 + 30), allStatuses(s, '2026-12-02'))
+    // 400 din Savings+Investing, 500 din Utilities, apoi 30 din factura cu scadența cea mai îndepărtată (Claude, nu Digi)
+    expect(plan.draws).toEqual([
+      { jarId: 'eco', amount: lei(300) }, { jarId: 'inv', amount: lei(100) }, { jarId: 'util', amount: lei(500) }, { jarId: 'claude', amount: lei(30) },
+    ])
+    expect(plan.uncovered).toBe(0)
+  })
+
+  it('cheltuiala pe card nu atinge banii din cash; ce nu se poate acoperi rămâne pe minus', () => {
+    const s = state([fun], [fill('eco', lei(50), 'cash')])
+    const plan = planOverspend('fun', 'card', lei(350), allStatuses(s, '2026-12-02'))
+    expect(plan).toEqual({ excess: lei(50), draws: [], uncovered: lei(50) })
+  })
+
+  it('acoperirea nu contează ca alimentare: bugetul tot cere banii lui din încasări', () => {
+    const s = state([fun, inv], [fill('inv', lei(100))], WEEKDAYS)
+    const after = actions.spendSmart(s, 'fun', 'card', lei(350), '2026-12-02')
+    const st = jarStatus(fun, after, '2026-12-02')
+    expect(st.budget).toMatchObject({ spent: lei(350), left: lei(-50) })
+    expect(st.balance.total).toBe(lei(-300)) // 350 cheltuiți, 50 acoperiți din Investing
+    expect(st.remaining).toBe(lei(300))
+    expect(jarBalances(after.transactions).get('inv')?.total).toBe(lei(50))
+  })
+})
+
+describe('calendarul cu ședințe', () => {
+  const sessions = [
+    { id: 'a', date: '2026-12-03', amount: lei(150) },
+    { id: 'b', date: '2026-12-05', amount: lei(200) },
+  ]
+
+  it('până la ultima ședință contează doar zilele cu ședințe, apoi zilele de încasare', () => {
+    // [3 dec, 14 dec): ședințe pe 3 și 5; după 5 dec: L–V 7–11 dec = 5
+    expect(incomeDaysBetween('2026-12-03', '2026-12-14', WEEKDAYS, [sessions[1]])).toBe(6) // sâmbătă 5 + L–V
+    expect(incomeDaysBetween('2026-12-03', '2026-12-14', WEEKDAYS)).toBe(7) // j, v + L–V
+  })
+
+  it('suma estimată pe lună: ce a intrat + ce mai e planificat; ștergerea unei ședințe o scade', () => {
+    const s = state([], [{ id: 'i', type: 'income', account: 'card', date: '2026-12-01', amount: lei(120), allocations: [] }])
+    s.sessions = [...sessions, { id: 'c', date: '2026-12-01', amount: lei(100) }]
+    const sum = monthSummary(s, '2026-12-02', '2026-12-02')
+    expect(sum).toMatchObject({ earned: lei(120), ahead: lei(350), missed: 0, expected: lei(470) })
+    const after = actions.deleteSession(s, 'b')
+    expect(monthSummary(after, '2026-12-02', '2026-12-02').expected).toBe(lei(270))
+  })
+
+  it('proiecția trece ședințele prin împărțirea normală', () => {
+    const s = state([{ ...claude, createdAt: '2026-12-01' }], [], [])
+    s.sessions = sessions
+    const p = projectSessions(s, '2026-12-02', '2026-12-31')
+    expect(p.total).toBe(lei(350))
+    expect(p.perJar.get('claude')).toBe(lei(120))
+    expect(p.perJar.get('eco')).toBe(lei(230))
+    expect(p.bills).toEqual([{ jarId: 'claude', due: '2026-12-28', target: lei(120), projected: lei(120), ok: true }])
+  })
+})
+
+describe('migrarea: dispar banii de la părinți', () => {
+  it('arhivează borcanele părinților, mută ce aveau la economii, Utilities devine rezervă de 500', () => {
+    const legacy = {
+      version: 4,
+      settings: { playerName: 'Eu', paydays: WEEKDAYS, eurRate: 5, surplusJarId: 'eco', sound: false, cashToSavings: true },
+      jars: [
+        savings,
+        { ...base, id: 'rent', name: 'Rent', kind: 'bill', amount: lei(1870), recurrence: { kind: 'monthly' as const, dayOfMonth: 5 }, priority: 'essential' as const },
+        { ...base, id: 'util', name: 'Utilities', kind: 'bill', amount: lei(550), recurrence: { kind: 'monthly' as const, dayOfMonth: 25 }, priority: 'essential' as const },
+        { ...base, id: 'food', name: 'Food', kind: 'budget', funding: 'own' as const, amount: lei(775), recurrence: { kind: 'monthly' as const, dayOfMonth: 1 }, priority: 'important' as const },
+        claude,
+      ],
+      sources: [{ splits: [{ jarId: 'rent' }, { jarId: 'util' }] }],
+      transactions: [
+        { id: 'p', type: 'income' as const, sourceId: 'par', account: 'card' as const, date: '2026-11-01', amount: lei(2000), allocations: [{ jarId: 'rent', amount: lei(1870) }, { jarId: 'util', amount: lei(130) }] },
+      ],
+    }
+    const s = migrate(legacy, '2026-12-02')!
+    expect(s.version).toBe(5)
+    expect(s.jars.find((j) => j.id === 'rent')?.archived).toBe(true)
+    expect(s.jars.find((j) => j.id === 'food')?.archived).toBe(true)
+    expect(s.jars.find((j) => j.id === 'util')).toMatchObject({ kind: 'buffer', amount: lei(500) })
+    expect(s.jars.find((j) => j.id === 'claude')?.archived).toBeUndefined()
+    expect(s.jars.some((j) => j.kind === 'invest')).toBe(true)
+    const b = jarBalances(s.transactions)
+    expect(b.get('rent')?.total).toBe(0)
+    expect(b.get('eco')?.total).toBe(lei(1870))
+    expect(b.get('util')?.total).toBe(lei(130))
+    expect(s.transactions.some((t) => 'sourceId' in t)).toBe(false)
+    expect(s.settings).toMatchObject({ startCard: 0, startCash: 0 })
   })
 })
 
@@ -300,19 +367,23 @@ describe('cash și restul de buget', () => {
     expect(card.lines.find((l) => l.jarId === 'claude')?.amount).toBe(lei(120))
   })
 
-  it('la final de săptămână, ce rămâne din buget merge la economii (o singură dată)', () => {
+  it('la final de săptămână, restul din buget merge întâi la borcanele cu prioritate, apoi la economii (o singură dată)', () => {
     const fun: Jar = { ...base, id: 'fun', name: 'Fun', kind: 'budget', amount: lei(300), recurrence: { kind: 'weekly', weekday: 1 }, priority: 'important', sweepLeftover: true }
-    const s = state([fun], [
-      { id: 'i', type: 'income', account: 'card', date: '2026-11-23', amount: lei(300), allocations: [{ jarId: 'fun', amount: lei(300) }] },
+    const inv: Jar = { ...base, id: 'inv', name: 'Investing', kind: 'invest', amount: lei(40), recurrence: { kind: 'weekly', weekday: 1 }, priority: 'important' }
+    const s = state([fun, claude, inv], [
+      { id: 'i', type: 'income', account: 'card', date: '2026-11-23', amount: lei(400), allocations: [{ jarId: 'fun', amount: lei(300) }, { jarId: 'claude', amount: lei(100) }] },
       { id: 'x', type: 'spend', account: 'card', date: '2026-11-25', jarId: 'fun', amount: lei(235) },
       { id: 'y', type: 'adjust', account: 'cash', date: '2026-11-26', jarId: 'fun', amount: lei(10) },
     ])
     let n = 0
     const sweeps = pendingSweeps(s, '2026-11-30', () => `s${n++}`)
-    expect(sweeps.map((t) => t.type === 'transfer' && [t.fromAccount, t.amount, t.date])).toEqual([['card', lei(65), '2026-11-29'], ['cash', lei(10), '2026-11-29']])
+    // card: 65 → Claude 20 (essential, mai lipseau 20), Investing 40 (important), Savings 5; cash: 10 → Savings
+    expect(sweeps.map((t) => t.type === 'transfer' && [t.fromAccount, t.toJarId, t.amount, t.date])).toEqual([
+      ['card', 'claude', lei(20), '2026-11-30'], ['card', 'inv', lei(40), '2026-11-30'], ['card', 'eco', lei(5), '2026-11-30'], ['cash', 'eco', lei(10), '2026-11-30'],
+    ])
     s.transactions.push(...sweeps)
     expect(pendingSweeps(s, '2026-12-02', () => 'z')).toEqual([])
-    expect(jarBalances(s.transactions).get('eco')?.total).toBe(lei(75))
     expect(jarBalances(s.transactions).get('fun')?.total).toBe(0)
+    expect(jarStatus(inv, s, '2026-12-02').period?.funded).toBe(lei(40))
   })
 })

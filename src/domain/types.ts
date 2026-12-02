@@ -16,12 +16,14 @@ export type Recurrence =
   | { kind: 'once'; date: ISODate }
 
 /**
- * bill   – factură/abonament: strângi suma până la scadență, apoi o plătești (Claude, întreținere, Digi).
- * budget – sumă fixă de cheltuit pe perioadă (mâncare, cheltuieli); ce rămâne se reportează.
+ * bill   – factură/abonament: strângi suma până la scadență, apoi o plătești (Claude, Digi).
+ * budget – sumă fixă de cheltuit pe perioadă (Spending); bara scade pe măsură ce cheltui.
+ * invest – sumă pusă deoparte în fiecare perioadă (ex. Investing: 100 lei pe săptămână).
+ * buffer – rezervă ținută mereu plină până la o sumă (ex. Utilities: 500 lei); după o plată se reumple.
  * goal   – quest/trip: strângi o sumă până la o dată; poate fi defalcat pe părți.
- * free   – borcanul de surplus (Economii).
+ * free   – borcanul de surplus (Savings).
  */
-export type JarKind = 'bill' | 'budget' | 'goal' | 'free'
+export type JarKind = 'bill' | 'budget' | 'invest' | 'buffer' | 'goal' | 'free'
 
 export interface JarPart {
   id: string
@@ -29,13 +31,6 @@ export interface JarPart {
   /** în moneda borcanului */
   amount: Bani
 }
-
-/**
- * paychecks – se alimentează din încasările tale, împărțite automat (implicit).
- * own       – are venitul lui separat, în ziua X (ex. banii de mâncare primiți lunar):
- *             borcanul se umple la „refill” și se golește pe măsură ce cheltui.
- */
-export type Funding = 'paychecks' | 'own'
 
 export interface Jar {
   id: string
@@ -45,36 +40,18 @@ export interface Jar {
   color: string
   kind: JarKind
   currency: Currency
-  /** bill/budget: suma pe ciclu; goal: ținta totală (= suma părților, dacă are); free: țintă opțională (0 = fără); în `currency` */
+  /**
+   * bill/budget/invest: suma pe ciclu; buffer: nivelul de ținut; goal: ținta totală (= suma părților, dacă are);
+   * free: țintă opțională (0 = fără); în `currency`
+   */
   amount: Bani
   parts?: JarPart[]
   recurrence?: Recurrence
   priority: Priority
-  /** doar pentru budget; implicit 'paychecks' */
-  funding?: Funding
   /** goal fără dată țintă: cât primește din fiecare încasare până atinge ținta */
   perPaycheck?: Bani
-  /** budget: la finalul perioadei, ce a rămas se mută automat la economii */
+  /** budget: la finalul perioadei, ce a rămas se împarte după prioritate (restul la economii) */
   sweepLeftover?: boolean
-  createdAt: ISODate
-  archived?: boolean
-}
-
-/**
- * Sursă de venit cu împărțire fixă, separată de încasările tale.
- * Ex. părinții: 2500 lei pe lună → chirie 1870, asigurare 285, întreținere 345.
- */
-export interface IncomeSource {
-  id: string
-  name: string
-  icon: string
-  /** suma așteptată (lei) */
-  amount: Bani
-  recurrence: Recurrence
-  /** sume fixe, în ordine; dacă vine mai puțin, se umplu pe rând */
-  splits: Allocation[]
-  /** unde merge ce depășește suma împărțirilor (implicit ultimul borcan din listă) */
-  restJarId?: string
   createdAt: ISODate
   archived?: boolean
 }
@@ -90,23 +67,30 @@ export type Transaction =
   | {
       id: string; type: 'income'; date: ISODate; account: Account; amount: Bani; allocations: Allocation[]
       note?: string; original?: { currency: Currency; amount: Bani }
-      /** venit dintr-o sursă cu împărțire fixă (părinți, bani de mâncare), nu o încasare împărțită automat */
-      sourceId?: string
-      /** @deprecated v3: venit dedicat unui singur borcan; migrat la sourceId */
-      refill?: boolean
     }
   | { id: string; type: 'spend'; date: ISODate; account: Account; jarId: string; amount: Bani; note?: string; billDue?: ISODate }
   | {
       id: string; type: 'transfer'; date: ISODate; amount: Bani; note?: string
       fromJarId: string; fromAccount: Account; toJarId: string; toAccount: Account
-      /** mutare automată a restului de buget la economii; = începutul perioadei noi */
+      /** mutare automată a restului de buget; = începutul perioadei noi */
       sweepFor?: ISODate
+      /** bani luați din alt borcan ca să acopere o depășire de buget (nu contează ca alimentare) */
+      cover?: boolean
     }
   | { id: string; type: 'adjust'; date: ISODate; account: Account; jarId: string; amount: Bani; note?: string }
 
+/** O ședință/zi de lucru planificată în calendar, cu cât estimezi că vei încasa. */
+export interface Session {
+  id: string
+  date: ISODate
+  /** lei */
+  amount: Bani
+  note?: string
+}
+
 export interface Settings {
   playerName: string
-  /** zilele săptămânii în care încasezi (0 = duminică). L–V = [1,2,3,4,5] */
+  /** zilele săptămânii în care încasezi (0 = duminică). Folosite când calendarul nu are ședințe planificate. */
   paydays: number[]
   /** câți lei face 1 euro */
   eurRate: number
@@ -115,12 +99,15 @@ export interface Settings {
   sound: boolean
   /** încasările cash merg integral la economii, fără să fie împărțite */
   cashToSavings: boolean
+  /** bani de start pe card / cash: nu se împart, nu acoperă depășiri; contează la ținta de economii */
+  startCard: Bani
+  startCash: Bani
 }
 
 export interface AppState {
-  version: 4
+  version: 5
   settings: Settings
   jars: Jar[]
-  sources: IncomeSource[]
+  sessions: Session[]
   transactions: Transaction[]
 }

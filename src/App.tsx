@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { todayISO } from './domain/dates'
-import { allStatuses } from './domain/engine'
+import { allStatuses, pendingSweeps, startTotal } from './domain/engine'
 import { formatLei } from './domain/money'
-import { pendingSweeps } from './domain/sources'
 import { newId, useAppState } from './domain/store'
 import { AppCtx, type Ctx, type Route } from './ui/ctx'
 import { Home } from './ui/Home'
-import { Income, SourceEditor } from './ui/Income'
 import { InsertCoin } from './ui/InsertCoin'
 import { Inventory } from './ui/Inventory'
 import { JarDetail } from './ui/JarDetail'
 import { JarEditor } from './ui/JarEditor'
+import { Plan } from './ui/Plan'
 import { Icon } from './ui/icons'
 import { Quests } from './ui/Quests'
 import { Settings } from './ui/Settings'
@@ -33,20 +32,21 @@ export default function App() {
   // ?r=coin deschide direct un ecran (util pentru un Shortcut pe iPhone)
   const [stack, setStack] = useState<Route[]>(() => {
     const r = new URLSearchParams(location.search).get('r')
-    return r && ['card', 'cash', 'quests', 'coin', 'income', 'settings'].includes(r) ? [{ name: 'home' }, { name: r } as Route] : [{ name: 'home' }]
+    return r && ['card', 'cash', 'quests', 'coin', 'plan', 'settings'].includes(r) ? [{ name: 'home' }, { name: r } as Route] : [{ name: 'home' }]
   })
   const route = stack[stack.length - 1]
   const [rain, setRain] = useState<number | null>(null)
   const [celebrate, setCelebrate] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
-  // La începutul unei săptămâni/luni noi: restul din bugetele marcate merge automat la economii.
+  // La începutul unei săptămâni/luni noi: restul din bugetele marcate merge la borcanele cu prioritate, apoi la economii.
   useEffect(() => {
     const sweeps = pendingSweeps(state, today, newId)
     if (sweeps.length === 0) return
     update((s) => ({ ...s, transactions: [...s.transactions, ...pendingSweeps(s, today, newId)] }))
     const total = sweeps.reduce((a, t) => a + t.amount, 0)
-    setToast(`BONUS STAGE! ${formatLei(total)} left over → Savings`)
+    const names = [...new Set(sweeps.map((t) => (t.type === 'transfer' ? state.jars.find((j) => j.id === t.toJarId)?.name : '') ?? ''))].filter(Boolean)
+    setToast(`BONUS STAGE! ${formatLei(total)} left over, sent to ${names.join(', ')}`)
     play(state.settings.sound, 'jackpot')
   }, [state, today, update])
   useEffect(() => {
@@ -56,7 +56,7 @@ export default function App() {
   }, [toast])
 
   const go = useCallback((r: Route) => {
-    setStack((s) => (['home', 'card', 'cash', 'quests', 'income', 'settings'].includes(r.name) ? [{ name: 'home' }, r] : [...s, r]))
+    setStack((s) => (['home', 'card', 'cash', 'quests', 'plan', 'settings'].includes(r.name) ? [{ name: 'home' }, r] : [...s, r]))
     window.scrollTo(0, 0)
   }, [])
   const back = useCallback(() => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)), [])
@@ -64,7 +64,7 @@ export default function App() {
 
   const ctx: Ctx = { state, update, replace, today, statuses, go, back, sound }
 
-  const savings = statuses.find((s) => s.jar.id === state.settings.surplusJarId)?.balance.total ?? 0
+  const savings = (statuses.find((s) => s.jar.id === state.settings.surplusJarId)?.balance.total ?? 0) + startTotal(state.settings)
   const level = Math.max(1, Math.floor(savings / LEVEL_SIZE) + 1)
   const xp = Math.max(0, (savings % LEVEL_SIZE) / LEVEL_SIZE)
 
@@ -98,9 +98,8 @@ export default function App() {
           {route.name === 'quests' && <Quests />}
           {route.name === 'jar' && <JarDetail key={route.id} id={route.id} />}
           {route.name === 'edit' && <JarEditor key={route.id ?? 'new'} id={route.id} kind={route.kind} />}
-          {route.name === 'coin' && <InsertCoin key={route.sourceId ?? 'paycheck'} sourceId={route.sourceId} onDone={finishIncome} />}
-          {route.name === 'income' && <Income />}
-          {route.name === 'source' && <SourceEditor key={route.id ?? 'new'} id={route.id} />}
+          {route.name === 'coin' && <InsertCoin key={`${route.date ?? ''}${route.amount ?? ''}`} amount={route.amount} date={route.date} note={route.note} onDone={finishIncome} />}
+          {route.name === 'plan' && <Plan />}
           {route.name === 'settings' && <Settings />}
         </main>
 
@@ -109,7 +108,7 @@ export default function App() {
             ['home', 'house', 'HOME'],
             ['card', 'card', 'CARD'],
             ['coin', 'coin', 'COIN'],
-            ['quests', 'flag', 'QUESTS'],
+            ['plan', 'calendar', 'PLAN'],
             ['settings', 'gear', 'OPTIONS'],
           ] as const).map(([name, icon, label]) => (
             <button key={name} className={`${route.name === name ? 'on' : ''} ${name === 'coin' ? 'dock-coin' : ''}`}

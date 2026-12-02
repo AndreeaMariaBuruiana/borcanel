@@ -2,9 +2,8 @@ import { useMemo, useState } from 'react'
 import { daysBetween } from '../domain/dates'
 import { planForIncome, planToAllocations, type AllocationPlan } from '../domain/engine'
 import { formatMoney, parseAmount, perLeu, toLei } from '../domain/money'
-import { splitSourceIncome } from '../domain/sources'
 import { newId } from '../domain/store'
-import type { Account, Currency, Priority } from '../domain/types'
+import type { Account, Bani, Currency, ISODate, Priority } from '../domain/types'
 import { ACCOUNT_OPTIONS, Money, Panel, ScreenTitle, Toggle } from './common'
 import { useApp } from './ctx'
 import { Icon } from './icons'
@@ -15,35 +14,23 @@ const TIERS: { p: Priority; title: string; icon: string }[] = [
   { p: 'flexible', title: 'QUESTS & GOALS', icon: 'flag' },
 ]
 
-export function InsertCoin({ sourceId: initialSource, onDone }: { sourceId?: string; onDone: (amountLei: number) => void }) {
+/** Încasare nouă, împărțită automat. Din calendar vine cu suma și data ședinței completate. */
+export function InsertCoin({ amount: initialAmount, date: initialDate, note: initialNote, onDone }: {
+  amount?: Bani; date?: ISODate; note?: string; onDone: (amountLei: number) => void
+}) {
   const { state, statuses, today, update, sound } = useApp()
-  const sources = state.sources.filter((s) => !s.archived)
-  const [from, setFrom] = useState<string>(initialSource ?? 'paycheck')
-  const source = sources.find((s) => s.id === from)
-  const [raw, setRaw] = useState(source ? String(source.amount / 100) : '')
+  const [raw, setRaw] = useState(initialAmount ? String(initialAmount / 100) : '')
   const [account, setAccount] = useState<Account>('card')
   const [currency, setCurrency] = useState<Currency>('RON')
-  const [date, setDate] = useState(today)
-  const [note, setNote] = useState('')
+  const [date, setDate] = useState(initialDate ?? today)
+  const [note, setNote] = useState(initialNote ?? '')
 
   const original = parseAmount(raw)
   const amount = toLei(original, currency, state.settings)
-  const plan = useMemo<AllocationPlan>(() => {
-    if (source) {
-      const allocations = splitSourceIncome(source, amount)
-      return { income: amount, lines: allocations.map((a) => ({ jarId: a.jarId, ideal: a.amount, amount: a.amount })), surplus: 0, shortfall: 0 }
-    }
-    return planForIncome(amount, account, statuses, state.settings)
-  }, [source, amount, account, statuses, state.settings])
+  const plan = useMemo<AllocationPlan>(() => planForIncome(amount, account, statuses, state.settings), [amount, account, statuses, state.settings])
   const status = (id: string) => statuses.find((s) => s.jar.id === id)
   const surplusJar = state.jars.find((j) => j.id === state.settings.surplusJarId)
-  const cashMode = !source && account === 'cash' && state.settings.cashToSavings
-
-  const pickSource = (id: string) => {
-    setFrom(id)
-    const s = sources.find((x) => x.id === id)
-    setRaw(s ? String(s.amount / 100) : '')
-  }
+  const cashMode = account === 'cash' && state.settings.cashToSavings
 
   const confirm = () => {
     if (amount <= 0) return
@@ -52,7 +39,6 @@ export function InsertCoin({ sourceId: initialSource, onDone }: { sourceId?: str
       transactions: [...s.transactions, {
         id: newId(), type: 'income', date, account, amount, note: note || undefined,
         allocations: planToAllocations(plan),
-        sourceId: source?.id,
         original: currency === 'EUR' ? { currency, amount: original } : undefined,
       }],
     }))
@@ -66,18 +52,9 @@ export function InsertCoin({ sourceId: initialSource, onDone }: { sourceId?: str
     <div className="screen">
       <ScreenTitle icon="coin">INSERT COIN</ScreenTitle>
 
-      {sources.length > 0 && (
-        <div className="source-pick">
-          <button className={from === 'paycheck' ? 'on' : ''} onClick={() => pickSource('paycheck')}><Icon name="coin" size={22} /> PAYCHECK</button>
-          {sources.map((s) => (
-            <button key={s.id} className={from === s.id ? 'on' : ''} onClick={() => pickSource(s.id)}><Icon name={s.icon} size={22} /> {s.name.toUpperCase()}</button>
-          ))}
-        </div>
-      )}
-
       <Panel className="coin-input">
         <div className="coin-row">
-          <Icon name={source?.icon ?? 'coin'} size={36} />
+          <Icon name="coin" size={36} />
           <input className="big-input" inputMode="decimal" autoFocus placeholder="0" value={raw}
             onChange={(e) => setRaw(e.target.value)} aria-label="Amount received" />
           <span className="unit">{currency === 'EUR' ? '€' : 'LEI'}</span>
@@ -94,26 +71,14 @@ export function InsertCoin({ sourceId: initialSource, onDone }: { sourceId?: str
       </Panel>
 
       {amount > 0 && (
-        <Panel title={source ? `${source.name.toUpperCase()} GOES TO` : 'WHERE EVERY LEU GOES'}>
+        <Panel title="WHERE EVERY LEU GOES">
           <div className="leu-strip" aria-hidden>
             {plan.lines.filter((l) => l.amount > 0).map((l) => <span key={l.jarId} style={{ flexGrow: l.amount, background: status(l.jarId)?.jar.color ?? surplusJar?.color }} />)}
           </div>
 
-          {cashMode && <p className="good">★ Cash goes straight to {surplusJar?.name}. Bills are paid from your card money.</p>}
+          {cashMode && <p className="good">Cash goes straight to {surplusJar?.name}. Bills are paid from your card money.</p>}
 
-          {source && plan.lines.map((l) => {
-            const s = status(l.jarId)
-            return (
-              <div key={l.jarId} className="alloc-row">
-                <Icon name={s?.jar.icon ?? 'jar'} size={22} />
-                <span className="grow">{s?.jar.name ?? '?'}</span>
-                <span className="per-leu">{perLeu(l.amount, amount)}b/leu</span>
-                <Money v={l.amount} className="gold" />
-              </div>
-            )
-          })}
-
-          {!source && TIERS.map((tier) => {
+          {TIERS.map((tier) => {
             const lines = nonSurplus.filter((l) => status(l.jarId)?.jar.priority === tier.p)
             if (lines.length === 0) return null
             return (
@@ -141,10 +106,10 @@ export function InsertCoin({ sourceId: initialSource, onDone }: { sourceId?: str
             )
           })}
 
-          {!source && plan.surplus > 0 && surplusJar && (
+          {plan.surplus > 0 && surplusJar && (
             <div className="alloc-row bonus">
               <Icon name={surplusJar.icon} size={22} />
-              <span className="grow">★ {cashMode ? '' : 'BONUS → '}{surplusJar.name}</span>
+              <span className="grow">{cashMode ? '' : 'BONUS: '}{surplusJar.name}</span>
               <span className="per-leu">{perLeu(plan.surplus, amount)}b/leu</span>
               <Money v={plan.surplus} className="good" />
             </div>
@@ -155,7 +120,7 @@ export function InsertCoin({ sourceId: initialSource, onDone }: { sourceId?: str
         </Panel>
       )}
 
-      <button className="btn btn-go btn-big" disabled={amount <= 0} onClick={confirm}>▶ {source ? 'PUT IN JARS' : 'SPLIT INTO JARS'}</button>
+      <button className="btn btn-go btn-big" disabled={amount <= 0} onClick={confirm}>SPLIT INTO JARS</button>
     </div>
   )
 }

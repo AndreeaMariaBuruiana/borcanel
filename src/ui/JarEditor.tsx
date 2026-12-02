@@ -1,16 +1,27 @@
 import { useState } from 'react'
 import { formatMoney, parseAmount } from '../domain/money'
 import { actions, JAR_COLORS, newId } from '../domain/store'
-import type { Currency, Funding, Jar, JarKind, JarPart, Priority, Recurrence } from '../domain/types'
+import type { Currency, Jar, JarKind, JarPart, Priority, Recurrence } from '../domain/types'
 import { Panel, ScreenTitle, Toggle, WEEKDAYS_LONG } from './common'
 import { useApp } from './ctx'
 import { Icon, ICONS, JarWithIcon, PICKABLE } from './icons'
 
 type Freq = 'monthly' | 'weekly' | 'yearly'
+type EditableKind = Exclude<JarKind, 'free'>
 const str = (b?: number) => (b ? String(b / 100) : '')
-const DEFAULT_ICON: Record<JarKind, string> = { bill: 'house', budget: 'burger', goal: 'plane', free: 'trophy' }
+const DEFAULT_ICON: Record<JarKind, string> = { bill: 'robot', budget: 'gamepad', invest: 'star', buffer: 'bolt', goal: 'plane', free: 'trophy' }
+const DEFAULT_PRIORITY: Record<JarKind, Priority> = { bill: 'essential', budget: 'important', invest: 'important', buffer: 'essential', goal: 'flexible', free: 'flexible' }
 
-export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill' | 'budget' | 'goal' }) {
+const HELP: Record<JarKind, string> = {
+  bill: 'Saved up before the due date, then you pay it in one go (Claude, Digi). Amount changes every month? Use a slightly high estimate: whatever is left after paying counts toward next month.',
+  budget: 'A set amount you spend from over a period. The bar starts full and drains as you spend. Go over it and the difference is taken from your other jars.',
+  invest: 'A set amount put aside every period (e.g. 100 lei a week to invest). Once it is reached, everything extra goes to Savings.',
+  buffer: 'A reserve kept full at a set level (e.g. 500 lei for utilities). Pay from it, and it gets refilled from your next paychecks before anything else.',
+  goal: 'A trip or something you want. Set a target amount, and a target date if you have one.',
+  free: 'Everything left over after your jars get their share goes here.',
+}
+
+export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: EditableKind }) {
   const { state, today, update, back, go, sound } = useApp()
   const existing = state.jars.find((j) => j.id === id)
   const isFree = existing?.kind === 'free'
@@ -21,7 +32,6 @@ export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill
   const [color, setColor] = useState(existing?.color ?? JAR_COLORS[state.jars.length % JAR_COLORS.length])
   const [currency, setCurrency] = useState<Currency>(existing?.currency ?? 'RON')
   const [amount, setAmount] = useState(str(existing?.amount))
-  const [funding, setFunding] = useState<Funding>(existing?.funding ?? 'paychecks')
   const [sweep, setSweep] = useState(existing?.sweepLeftover ?? (initialKind === 'budget'))
   const [parts, setParts] = useState<{ id: string; name: string; amount: string }[]>(
     existing?.parts?.map((p) => ({ id: p.id, name: p.name, amount: str(p.amount) })) ?? [],
@@ -29,32 +39,34 @@ export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill
   const r = existing?.recurrence
   const [hasDate, setHasDate] = useState<'date' | 'none'>(existing?.kind === 'goal' && !r ? 'none' : 'date')
   const [perPaycheck, setPerPaycheck] = useState(str(existing?.perPaycheck))
-  const [freq, setFreq] = useState<Freq>(r && r.kind !== 'once' ? r.kind : kind === 'budget' ? 'weekly' : 'monthly')
+  const [freq, setFreq] = useState<Freq>(r && r.kind !== 'once' ? r.kind : kind === 'budget' || kind === 'invest' ? 'weekly' : 'monthly')
   const [dom, setDom] = useState(String(r?.kind === 'monthly' ? r.dayOfMonth : 1))
   const [wd, setWd] = useState(String(r?.kind === 'weekly' ? r.weekday : 1))
   const [date, setDate] = useState(
     r?.kind === 'once' ? r.date : r?.kind === 'yearly' ? `${new Date().getFullYear()}-${String(r.month).padStart(2, '0')}-${String(r.day).padStart(2, '0')}` : '',
   )
-  const [priority, setPriority] = useState<Priority>(existing?.priority ?? (kind === 'goal' ? 'flexible' : kind === 'budget' ? 'important' : 'essential'))
+  const [priority, setPriority] = useState<Priority>(existing?.priority ?? DEFAULT_PRIORITY[kind])
 
   const isGoal = kind === 'goal'
+  const isBuffer = kind === 'buffer'
+  const periodic = kind === 'bill' || kind === 'budget' || kind === 'invest'
   const useParts = isGoal && parts.length > 0
   const total = useParts ? parts.reduce((a, p) => a + parseAmount(p.amount), 0) : parseAmount(amount)
   const goalDated = isGoal && hasDate === 'date'
-  const needsDate = goalDated || (!isGoal && !isFree && freq === 'yearly')
+  const needsDate = goalDated || (periodic && freq === 'yearly')
   const valid = name.trim() && (isFree || total > 0) && (!needsDate || date) && (!isGoal || goalDated || parseAmount(perPaycheck) > 0)
 
   const changeKind = (k: JarKind) => {
     setKind(k)
-    setPriority(k === 'goal' ? 'flexible' : k === 'budget' ? 'important' : 'essential')
+    setPriority(DEFAULT_PRIORITY[k])
     if (!existing) setIcon(DEFAULT_ICON[k])
-    if (k === 'budget') setFreq('weekly')
+    if (k === 'budget' || k === 'invest') setFreq('weekly')
   }
 
   const save = () => {
     if (!valid) return
     let recurrence: Recurrence | undefined
-    if (isFree) recurrence = undefined
+    if (isFree || isBuffer) recurrence = undefined
     else if (isGoal) recurrence = goalDated ? { kind: 'once', date } : undefined
     else if (freq === 'weekly') recurrence = { kind: 'weekly', weekday: Number(wd) }
     else if (freq === 'yearly') recurrence = { kind: 'yearly', month: Number(date.slice(5, 7)), day: Number(date.slice(8, 10)) }
@@ -66,29 +78,20 @@ export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill
       id: existing?.id ?? newId(), createdAt: existing?.createdAt ?? today, archived: existing?.archived,
       name: name.trim(), icon, color, kind, currency: isGoal ? currency : 'RON',
       amount: total, parts: jarParts, recurrence, priority,
-      funding: kind === 'budget' ? funding : undefined,
       perPaycheck: isGoal && !goalDated ? parseAmount(perPaycheck) : undefined,
       sweepLeftover: kind === 'budget' ? sweep : undefined,
     }
-    update((s) => {
-      let next = actions.upsertJar(s, jar)
-      // un buget cu venit propriu are nevoie de o sursă care să-l alimenteze
-      if (jar.kind === 'budget' && jar.funding === 'own' && jar.recurrence && !s.sources.some((x) => !x.archived && x.splits.some((sp) => sp.jarId === jar.id))) {
-        next = actions.upsertSource(next, {
-          id: newId(), name: `${jar.name} money`, icon: jar.icon, amount: jar.amount, recurrence: jar.recurrence,
-          createdAt: today, splits: [{ jarId: jar.id, amount: jar.amount }],
-        })
-      }
-      return next
-    })
+    update((s) => actions.upsertJar(s, jar))
     sound('coin')
     if (existing) back()
     else go({ name: 'jar', id: jar.id })
   }
 
   const amountLabel = isFree ? 'Target (optional, lei)'
-    : kind === 'budget' ? (funding === 'own' ? 'Amount that comes in (lei)' : 'Budget per period (lei)')
-      : isGoal ? `Target amount (${currency === 'EUR' ? '€' : 'lei'})` : 'Amount (lei)'
+    : kind === 'budget' ? 'Budget per period (lei)'
+      : kind === 'invest' ? 'Put aside per period (lei)'
+        : isBuffer ? 'Keep it filled up to (lei)'
+          : isGoal ? `Target amount (${currency === 'EUR' ? '€' : 'lei'})` : 'Amount (lei)'
 
   return (
     <div className="screen">
@@ -116,31 +119,16 @@ export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill
       <Panel>
         {!existing && (
           <Toggle value={kind} onChange={changeKind}
-            options={[{ v: 'bill', label: 'BILL' }, { v: 'budget', label: 'BUDGET' }, { v: 'goal', label: 'QUEST' }]} />
+            options={[{ v: 'bill', label: 'BILL' }, { v: 'budget', label: 'BUDGET' }, { v: 'invest', label: 'INVEST' }, { v: 'buffer', label: 'BUFFER' }, { v: 'goal', label: 'QUEST' }]} />
         )}
-        <p className="muted">
-          {kind === 'bill' && 'Saved up before the due date, then you pay it in one go (Claude, Digi, utilities). Amount changes every month? Use a slightly high estimate: whatever is left after paying counts toward next month.'}
-          {kind === 'budget' && 'A set amount you spend from over a period. The bar starts full and drains as you spend.'}
-          {isGoal && 'A trip or something you want. Set a target amount, and a target date if you have one.'}
-          {isFree && 'Everything left over after your jars get their share goes here.'}
-        </p>
+        <p className="muted">{HELP[kind]}</p>
 
-        <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value)} placeholder={isGoal ? 'Vienna trip' : 'Claude'} /></label>
+        <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value)} placeholder={isGoal ? 'Vienna trip' : isBuffer ? 'Utilities' : kind === 'invest' ? 'Investing' : 'Claude'} /></label>
 
         {kind === 'budget' && (
-          <div className="field">Where does the money come from?
-            <Toggle value={funding} onChange={setFunding} options={[{ v: 'paychecks', label: 'MY PAYCHECKS' }, { v: 'own', label: 'OWN INCOME' }]} />
-            <span className="muted small">
-              {funding === 'own'
-                ? 'e.g. food money you get once a month on a set day. Tap "money in" when it arrives, then watch it drain.'
-                : 'Set aside bit by bit from every paycheck. You see how much is left to spend this period.'}
-            </span>
-          </div>
-        )}
-
-        {kind === 'budget' && (
-          <div className="field">At the end of each period, what's left…
-            <Toggle value={sweep ? 'yes' : 'no'} onChange={(v) => setSweep(v === 'yes')} options={[{ v: 'yes', label: '→ SAVINGS' }, { v: 'no', label: 'STAYS HERE' }]} />
+          <div className="field">At the end of each period, what's left goes…
+            <Toggle value={sweep ? 'yes' : 'no'} onChange={(v) => setSweep(v === 'yes')} options={[{ v: 'yes', label: 'TO OTHER JARS' }, { v: 'no', label: 'STAYS HERE' }]} />
+            {sweep && <span className="muted small">First to the jars that still need money, by priority. The rest to Savings.</span>}
           </div>
         )}
 
@@ -159,7 +147,7 @@ export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill
               <div key={p.id} className="field-row">
                 <input className="grow" value={p.name} placeholder="Hotel" onChange={(e) => setParts(parts.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
                 <input className="amount-in" inputMode="decimal" value={p.amount} placeholder="0" onChange={(e) => setParts(parts.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} />
-                <button className="btn btn-sm btn-danger" onClick={() => setParts(parts.filter((_, j) => j !== i))} aria-label="remove">✖</button>
+                <button className="btn btn-sm btn-danger" onClick={() => setParts(parts.filter((_, j) => j !== i))} aria-label="remove">DEL</button>
               </div>
             ))}
             <button className="btn btn-sm" onClick={() => setParts([...parts, { id: newId(), name: parts.length === 0 ? 'Hotel' : '', amount: parts.length === 0 ? amount : '' }])}>+ ADD PART</button>
@@ -177,17 +165,17 @@ export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill
           </>
         )}
 
-        {!isGoal && !isFree && (
+        {periodic && (
           <>
             <Toggle value={freq} onChange={setFreq} options={[{ v: 'weekly', label: 'WEEKLY' }, { v: 'monthly', label: 'MONTHLY' }, { v: 'yearly', label: 'YEARLY' }]} />
             {freq === 'monthly' && (
               <label className="field">
-                {kind === 'bill' ? 'Due on day' : funding === 'own' ? 'Money comes in on day' : 'Period starts on day'} (1–31)
+                {kind === 'bill' ? 'Due on day' : 'Period starts on day'} (1–31)
                 <input type="number" min={1} max={31} value={dom} onChange={(e) => setDom(e.target.value)} />
               </label>
             )}
             {freq === 'weekly' && (
-              <label className="field">{kind === 'bill' ? 'Due every' : funding === 'own' ? 'Money comes in every' : 'Week starts on'}
+              <label className="field">{kind === 'bill' ? 'Due every' : 'Week starts on'}
                 <select value={wd} onChange={(e) => setWd(e.target.value)}>
                   {WEEKDAYS_LONG.map((d, i) => <option key={i} value={i}>{d}</option>)}
                 </select>
@@ -197,14 +185,14 @@ export function JarEditor({ id, kind: initialKind }: { id?: string; kind?: 'bill
           </>
         )}
 
-        {!isFree && !(kind === 'budget' && funding === 'own') && (
-          <div className="field">Priority (matters on short paychecks)
+        {!isFree && (
+          <div className="field">Priority (who gets paid first, and who gets leftovers first)
             <Toggle value={priority} onChange={setPriority} options={[{ v: 'essential', label: 'MUST PAY' }, { v: 'important', label: 'IMPORTANT' }, { v: 'flexible', label: 'FLEXIBLE' }]} />
           </div>
         )}
       </Panel>
 
-      <button className="btn btn-go btn-big" disabled={!valid} onClick={save}>✔ SAVE</button>
+      <button className="btn btn-go btn-big" disabled={!valid} onClick={save}>SAVE</button>
     </div>
   )
 }

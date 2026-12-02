@@ -1,39 +1,42 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { daysBetween } from '../domain/dates'
-import { accountTotals, averageNeedPerPaycheck, jarBalances, monthFlow, upcomingBills } from '../domain/engine'
+import { accountTotals, averageNeedPerPaycheck, jarBalances, upcomingBills } from '../domain/engine'
 import { formatLei } from '../domain/money'
-import { sourceStatus } from '../domain/sources'
+import { monthSummary } from '../domain/plan'
 import { BudgetMeter } from './BudgetMeter'
 import { daysLeftLabel, Money, Panel } from './common'
 import { useApp } from './ctx'
 import { Icon, JarWithIcon } from './icons'
 import { Hero, PixelBar } from './pixel'
+import { SpendDialog } from './Spend'
 
 export function Home({ celebrate }: { celebrate: boolean }) {
   const { state, statuses, today, go, sound } = useApp()
-  const totals = useMemo(() => accountTotals(jarBalances(state.transactions)), [state.transactions])
-  const flow = useMemo(() => monthFlow(state.transactions, today), [state.transactions, today])
+  const [spending, setSpending] = useState(false)
+  const totals = useMemo(() => accountTotals(jarBalances(state.transactions), state.settings), [state.transactions, state.settings])
+  const month = useMemo(() => monthSummary(state, today, today), [state, today])
+  const outcome = useMemo(() => state.transactions.reduce((a, t) => a + (t.type === 'spend' && t.date.startsWith(today.slice(0, 7)) ? t.amount : 0), 0), [state.transactions, today])
 
   const savings = statuses.find((s) => s.jar.id === state.settings.surplusJarId)
-  const need = averageNeedPerPaycheck(statuses, state.settings, state.sources)
+  const start = savings?.start ?? 0
+  const need = averageNeedPerPaycheck(statuses, state.settings)
   const bosses = upcomingBills(statuses)
-  const budgets = statuses.filter((s) => s.budget && s.target > 0)
+  const budgets = statuses.filter((s) => (s.budget || s.jar.kind === 'invest' || s.jar.kind === 'buffer') && s.target > 0)
   const quests = statuses.filter((s) => s.jar.kind === 'goal' && !s.done).slice(0, 3)
   const daily = state.settings.paydays.length > 1
 
   const overdue = statuses.find((s) => s.overdue && s.remaining > 0)
-  const waiting = state.sources.filter((src) => !src.archived).find((src) => sourceStatus(src, state.transactions, today).pending)
   const unset = statuses.find((s) => s.jar.kind !== 'free' && s.target === 0)
   const message = celebrate
     ? 'YES! The coins are in their jars. Nice one!'
     : overdue
       ? `Heads up: ${overdue.jar.name} is overdue! Still need ${formatLei(overdue.remaining)}.`
-      : waiting
-        ? `Did the ${waiting.name} money arrive? Tap below and I'll put it in the right jars.`
-        : unset
-          ? `Let's set an amount for "${unset.jar.name}" so I know how much to put aside.`
+      : unset
+        ? `Let's set an amount for "${unset.jar.name}" so I know how much to put aside.`
+        : month.ahead > 0
+          ? `${formatLei(month.ahead)} more is planned this month. Expected total: ${formatLei(month.expected)}.`
           : need > 0
-            ? `To stay on track you need ~${formatLei(need)} ${daily ? 'per workday' : 'per paycheck'}.`
+            ? `To stay on track you need ~${formatLei(need)} ${daily ? 'per workday' : 'per paycheck'}. Plan your sessions in the calendar!`
             : 'Add your first jar and let the game begin!'
 
   return (
@@ -43,31 +46,37 @@ export function Home({ celebrate }: { celebrate: boolean }) {
         <div className="speech panel">
           <div className="speech-name">{state.settings.playerName}</div>
           <p>{message}</p>
-          {!celebrate && !overdue && waiting && <button className="btn btn-sm btn-go" onClick={() => go({ name: 'coin', sourceId: waiting.id })}>+ IT ARRIVED</button>}
-          {!celebrate && !overdue && !waiting && unset && <button className="btn btn-sm" onClick={() => go({ name: 'edit', id: unset.jar.id })}>SET IT ▶</button>}
+          {!celebrate && !overdue && unset && <button className="btn btn-sm" onClick={() => go({ name: 'edit', id: unset.jar.id })}>SET IT</button>}
         </div>
         <Hero happy={celebrate} />
         <div className="ground" aria-hidden />
       </section>
 
-      <button className="btn btn-coin blink-soft" onClick={() => { sound('coin'); go({ name: 'coin' }) }}>
-        <Icon name="coin" size={22} /> INSERT COIN
-      </button>
+      <div className="home-actions">
+        <button className="btn btn-coin blink-soft" onClick={() => { sound('coin'); go({ name: 'coin' }) }}>
+          <Icon name="coin" size={22} /> INSERT COIN
+        </button>
+        <button className="btn btn-coin btn-spend" onClick={() => { sound('click'); setSpending(true) }}>
+          <Icon name="down" size={22} /> SPEND
+        </button>
+      </div>
 
-      <Panel title="THIS MONTH ▶" className="flow" onClick={() => go({ name: 'income' })}>
+      <Panel title="THIS MONTH" icon="calendar" className="flow" onClick={() => go({ name: 'plan' })}>
         <div className="flow-row">
           <div className="flow-cell">
             <Icon name="up" size={24} />
-            <div><div className="label">INCOME</div><Money v={flow.income} className="good" /></div>
+            <div><div className="label">IN</div><Money v={month.earned} className="good" /></div>
           </div>
           <div className="flow-cell">
             <Icon name="down" size={24} />
-            <div><div className="label">OUTCOME</div><Money v={flow.outcome} className="warn" /></div>
+            <div><div className="label">OUT</div><Money v={outcome} className="warn" /></div>
           </div>
         </div>
-        <PixelBar value={flow.income > 0 ? flow.outcome / flow.income : 0} color="#ef7d57" segments={20} />
+        <PixelBar value={month.expected > 0 ? month.earned / month.expected : 0} color="#a7f070" segments={20} />
         <div className="muted small">
-          {flow.income >= flow.outcome ? <>Net: <Money v={flow.income - flow.outcome} className="good" /> kept this month</> : <>Spent <Money v={flow.outcome - flow.income} /> more than came in</>}
+          {month.ahead > 0
+            ? <>Expected: <Money v={month.expected} className="gold" /> (<Money v={month.ahead} /> still planned)</>
+            : <>No sessions planned yet. Tap to open the calendar.</>}
         </div>
       </Panel>
 
@@ -89,25 +98,32 @@ export function Home({ celebrate }: { celebrate: boolean }) {
           <Icon name="trophy" size={56} />
           <div className="grow">
             <div className="label">HI-SCORE · SAVINGS</div>
-            <Money v={savings.balance.total} className="big gold" />
+            <Money v={savings.balance.total + start} className="big gold" />
             {savings.target > 0 && <><PixelBar value={savings.progress} color="#ffcd75" /><div className="muted small">target <Money v={savings.target} /></div></>}
-            <div className="split">
-              <span><Icon name="card" size={16} /> <Money v={savings.balance.card} /></span>
-              <span><Icon name="cash" size={16} /> <Money v={savings.balance.cash} /></span>
-            </div>
+            {start > 0 && <div className="muted small">incl. <Money v={start} /> starting money</div>}
           </div>
         </Panel>
       )}
 
       {budgets.length > 0 && (
-        <Panel title="BUDGETS" icon="coin">
+        <Panel title="JARS TO WATCH" icon="coin">
           {budgets.map((b) => (
             <div key={b.jar.id} className="budget-row">
               <button className="row tap" onClick={() => go({ name: 'jar', id: b.jar.id })}>
                 <Icon name={b.jar.icon} size={28} />
                 <span className="grow">{b.jar.name}</span>
+                {!b.budget && <span className="muted">{b.jar.kind === 'invest' ? 'this week' : 'full'} {Math.round(b.progress * 100)}%</span>}
               </button>
-              <BudgetMeter s={b} compact />
+              {b.budget
+                ? <BudgetMeter s={b} compact />
+                : <>
+                    <PixelBar value={b.progress} color={b.jar.color} segments={12} />
+                    <div className="muted small">
+                      {b.jar.kind === 'invest'
+                        ? <><Money v={b.period?.funded ?? 0} /> of <Money v={b.target} /> put aside</>
+                        : <><Money v={b.balance.total} /> of <Money v={b.target} /></>}
+                    </div>
+                  </>}
             </div>
           ))}
         </Panel>
@@ -117,6 +133,7 @@ export function Home({ celebrate }: { celebrate: boolean }) {
         <Panel title="NEXT BILLS" icon="sword">
           {bosses.map((b) => {
             const days = daysBetween(today, b.dueDate!)
+            const covered = b.target > 0 ? b.balance.total / b.target : 0
             return (
               <button key={b.jar.id} className="row tap" onClick={() => go({ name: 'jar', id: b.jar.id })}>
                 <JarWithIcon fill={b.progress} color={b.jar.color} icon={b.jar.icon} scale={3} overdue={b.overdue} />
@@ -125,16 +142,8 @@ export function Home({ celebrate }: { celebrate: boolean }) {
                     <span>{b.jar.name}</span>
                     <span className={b.overdue || days <= 2 ? 'tag red' : 'tag'}>{daysLeftLabel(b.overdue ? -1 : days)}</span>
                   </div>
-                  {(() => {
-                    const coming = b.expected ?? 0
-                    const covered = b.target > 0 ? (b.balance.total + coming) / b.target : 0
-                    return <>
-                      <PixelBar value={covered} color={covered >= 1 ? '#a7f070' : '#ef7d57'} />
-                      <div className="muted">
-                        <Money v={b.balance.total} />{coming > 0 && <span className="good"> + <Money v={coming} /> coming</span>} / <Money v={b.target} />
-                      </div>
-                    </>
-                  })()}
+                  <PixelBar value={covered} color={covered >= 1 ? '#a7f070' : '#ef7d57'} />
+                  <div className="muted"><Money v={b.balance.total} /> / <Money v={b.target} /></div>
                 </div>
               </button>
             )
@@ -153,9 +162,10 @@ export function Home({ celebrate }: { celebrate: boolean }) {
             </div>
           </button>
         ))}
-        <button className="btn btn-sm" onClick={() => go({ name: 'quests' })}>ALL QUESTS ▶</button>
+        <button className="btn btn-sm" onClick={() => go({ name: 'quests' })}>ALL QUESTS</button>
       </Panel>
 
+      {spending && <SpendDialog onClose={() => setSpending(false)} />}
     </div>
   )
 }

@@ -20,7 +20,7 @@ export function ScreenTitle({ children, icon, onBack }: { children: ReactNode; i
   const { back, sound } = useApp()
   return (
     <header className="screen-title">
-      <button className="btn btn-sm" onClick={() => { sound('click'); (onBack ?? back)() }} aria-label="Back">◀</button>
+      <button className="btn btn-sm" onClick={() => { sound('click'); (onBack ?? back)() }} aria-label="Back">BACK</button>
       {icon && <Icon name={icon} size={28} />}
       <h1>{children}</h1>
     </header>

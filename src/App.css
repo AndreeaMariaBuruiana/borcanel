@@ -385,3 +385,31 @@ input[type='date'] { min-width: 0; }
   box-shadow: 0 0 0 4px var(--ink), 0 0 0 8px var(--line);
   animation: pop .2s steps(3);
 }
+
+/* ---------- v5: spend, jar actions, calendar ---------- */
+.home-actions { display: grid; grid-template-columns: 3fr 2fr; gap: 8px; }
+.home-actions .btn-coin { font-size: 13px; padding: 18px 10px; }
+.btn-spend { background: var(--red); color: var(--line); text-shadow: none; }
+.action-row { display: flex; gap: 8px; }
+.action-row .grow { flex: 1; }
+.menu { display: flex; flex-direction: column; gap: 6px; }
+.over-box { background: var(--ink); padding: 8px 10px; margin: 8px 0; }
+.dialog .source-pick { margin: 8px 0; }
+
+.cal-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.cal-title { font-family: var(--font-pixel); font-size: 10px; color: var(--gold); }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.cal-head { font-family: var(--font-pixel); font-size: 7px; color: var(--muted); text-align: center; padding: 4px 0; }
+.cal-day {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  min-height: 52px; padding: 4px 0; border: 0; cursor: pointer;
+  background: var(--ink); color: var(--line); font-family: inherit; font-size: 17px; line-height: 1;
+}
+.cal-day.past { opacity: .6; }
+.cal-day.has { box-shadow: inset 0 0 0 2px var(--gold); }
+.cal-day.today { box-shadow: inset 0 0 0 2px var(--cyan); opacity: 1; }
+.cal-day:active { transform: translateY(2px); }
+.cal-num { font-family: var(--font-pixel); font-size: 8px; margin-bottom: 4px; }
+.cal-planned { color: var(--gold); }
+.cal-actual { color: var(--lime); }
+.cal-missed { color: var(--orange); text-decoration: line-through; }
