@@ -413,3 +413,4 @@ input[type='date'] { min-width: 0; }
 .cal-planned { color: var(--gold); }
 .cal-actual { color: var(--lime); }
 .cal-missed { color: var(--orange); text-decoration: line-through; }
+.cal-cash { font-family: var(--font-pixel); font-size: 6px; color: var(--cyan); margin-top: 2px; }

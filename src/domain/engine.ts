@@ -160,7 +160,8 @@ export function jarStatus(jar: Jar, state: AppState, today: ISODate, balances = 
   const finish = (dueDate: ISODate, remaining: Bani, progress = base.progress): JarStatus => {
     remaining = Math.max(0, remaining)
     const overdue = dayNum(dueDate) < dayNum(today)
-    const paychecksLeft = overdue ? 1 : paychecksUntil(today, dueDate, state.settings.paydays, state.sessions)
+    // ședințele din calendar sunt doar estimări: împărțirea reală se bazează pe zilele de încasare din setări
+    const paychecksLeft = overdue ? 1 : paychecksUntil(today, dueDate, state.settings.paydays)
     return { ...base, dueDate, remaining, paychecksLeft, overdue, progress, ideal: Math.ceil(remaining / paychecksLeft) }
   }
 

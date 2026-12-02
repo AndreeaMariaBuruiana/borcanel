@@ -1,6 +1,6 @@
 import { dayNum, monthDays } from './dates'
 import { allStatuses, planForIncome, planToAllocations } from './engine'
-import type { AppState, Bani, ISODate, Session, Transaction } from './types'
+import type { Account, AppState, Bani, ISODate, Session, Transaction } from './types'
 
 // ---------- Calendarul cu ședințe ----------
 
@@ -9,6 +9,8 @@ export interface DayPlan {
   sessions: Session[]
   /** cât estimezi că încasezi în ziua asta */
   planned: Bani
+  /** din care cash */
+  plannedCash: Bani
   /** cât ai încasat de fapt */
   actual: Bani
 }
@@ -21,6 +23,8 @@ export interface MonthSummary {
   ahead: Bani
   /** zile trecute cu ședințe planificate, dar fără încasare */
   missed: Bani
+  /** din `ahead`, cât e cash */
+  aheadCash: Bani
   /** earned + ahead */
   expected: Bani
 }
@@ -34,17 +38,19 @@ export function monthSummary(state: Pick<AppState, 'sessions' | 'transactions'>,
   const days: DayPlan[] = monthDays(anyDayInMonth).map((date) => {
     const sessions = state.sessions.filter((s) => s.date === date)
     const actual = state.transactions.reduce((a, t) => a + (t.type === 'income' && t.date === date ? t.amount : 0), 0)
-    return { date, sessions, planned: sessions.reduce((a, s) => a + s.amount, 0), actual }
+    const plannedCash = sessions.reduce((a, s) => a + (s.account === 'cash' ? s.amount : 0), 0)
+    return { date, sessions, planned: sessions.reduce((a, s) => a + s.amount, 0), plannedCash, actual }
   })
   let earned = 0
   let ahead = 0
   let missed = 0
+  let aheadCash = 0
   for (const d of days) {
     earned += d.actual
-    if (isAhead(d.date, today, d.actual)) ahead += d.planned
+    if (isAhead(d.date, today, d.actual)) { ahead += d.planned; aheadCash += d.plannedCash }
     else if (d.actual === 0) missed += d.planned
   }
-  return { days, earned, ahead, missed, expected: earned + ahead }
+  return { days, earned, ahead, missed, aheadCash, expected: earned + ahead }
 }
 
 // ---------- Proiecția: unde vor ajunge banii planificați ----------
@@ -62,27 +68,29 @@ export interface Projection {
  * Facturile ajunse la scadență și strânse se consideră plătite, ca să nu blocheze bani.
  */
 export function projectSessions(state: AppState, today: ISODate, until: ISODate): Projection {
-  const byDay = new Map<ISODate, Bani>()
+  const byDay = new Map<string, Bani>() // „data|cont”
   const actualToday = state.transactions.some((t) => t.type === 'income' && t.date === today)
   for (const s of state.sessions) {
     if (dayNum(s.date) < dayNum(today) || dayNum(s.date) > dayNum(until)) continue
     if (s.date === today && actualToday) continue
-    byDay.set(s.date, (byDay.get(s.date) ?? 0) + s.amount)
+    const key = `${s.date}|${s.account ?? 'card'}`
+    byDay.set(key, (byDay.get(key) ?? 0) + s.amount)
   }
 
   const txs: Transaction[] = [...state.transactions]
   const sim: AppState = { ...state, transactions: txs }
   const received: { date: ISODate; jarId: string; amount: Bani }[] = []
   let n = 0
-  for (const date of [...byDay.keys()].sort((a, b) => dayNum(a) - dayNum(b))) {
+  for (const key of [...byDay.keys()].sort()) {
+    const [date, account] = key.split('|') as [ISODate, Account]
     for (const s of allStatuses(sim, date)) {
       if (s.jar.kind === 'bill' && s.dueDate && dayNum(s.dueDate) < dayNum(date) && s.target > 0 && s.balance.total >= s.target) {
         txs.push({ id: `sim-pay-${n++}`, type: 'spend', date: s.dueDate, account: 'card', jarId: s.jar.id, amount: s.target, billDue: s.dueDate })
       }
     }
-    const amount = byDay.get(date)!
-    const allocations = planToAllocations(planForIncome(amount, 'card', allStatuses(sim, date), state.settings))
-    txs.push({ id: `sim-in-${n++}`, type: 'income', date, account: 'card', amount, allocations })
+    const amount = byDay.get(key)!
+    const allocations = planToAllocations(planForIncome(amount, account, allStatuses(sim, date), state.settings))
+    txs.push({ id: `sim-in-${n++}`, type: 'income', date, account, amount, allocations })
     allocations.forEach((a) => received.push({ date, ...a }))
   }
 

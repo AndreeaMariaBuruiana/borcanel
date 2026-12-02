@@ -86,6 +86,8 @@ export interface Session {
   /** lei */
   amount: Bani
   note?: string
+  /** unde intră banii; implicit card. Cash-ul merge direct la economii (dacă setarea e activă). */
+  account?: Account
 }
 
 export interface Settings {

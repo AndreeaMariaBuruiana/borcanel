@@ -387,3 +387,19 @@ describe('cash și restul de buget', () => {
     expect(jarStatus(inv, s, '2026-12-02').period?.funded).toBe(lei(40))
   })
 })
+
+describe('ședințe cash', () => {
+  it('merg direct la economii în proiecție și nu contează ca încasări pentru borcane', () => {
+    const c = { ...claude, createdAt: '2026-12-01' }
+    const s = state([c], [], [])
+    s.sessions = [
+      { id: 'a', date: '2026-12-03', amount: lei(100), account: 'cash' },
+      { id: 'b', date: '2026-12-05', amount: lei(200) },
+    ]
+    expect(jarStatus(c, s, '2026-12-02').paychecksLeft).toBe(1) // estimările nu schimbă împărțirea reală
+    const p = projectSessions(s, '2026-12-02', '2026-12-31')
+    expect(p.perJar.get('eco')).toBe(lei(100 + 80)) // cash-ul întreg + restul de pe card
+    expect(p.perJar.get('claude')).toBe(lei(120)) // singura încasare pe card până la scadență
+    expect(monthSummary(s, '2026-12-02', '2026-12-02')).toMatchObject({ ahead: lei(300), aheadCash: lei(100) })
+  })
+})

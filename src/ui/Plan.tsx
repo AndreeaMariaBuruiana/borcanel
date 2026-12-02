@@ -4,8 +4,8 @@ import { monthlyNeed } from '../domain/engine'
 import { formatLei, parseAmount } from '../domain/money'
 import { monthSummary, projectSessions, type DayPlan } from '../domain/plan'
 import { actions } from '../domain/store'
-import type { ISODate } from '../domain/types'
-import { Dialog, fmtDate, Money, Panel, ScreenTitle, Toggle } from './common'
+import type { Account, ISODate, Transaction } from '../domain/types'
+import { ACCOUNT_OPTIONS, Dialog, fmtDate, Money, Panel, ScreenTitle, Toggle } from './common'
 import { useApp } from './ctx'
 import { Icon } from './icons'
 
@@ -51,17 +51,18 @@ export function Plan() {
                 <span className="cal-num">{Number(d.date.slice(8))}</span>
                 {d.actual > 0 && <span className="cal-actual">+{short(d.actual)}</span>}
                 {d.planned > 0 && d.actual === 0 && <span className={missed ? 'cal-missed' : 'cal-planned'}>{short(d.planned)}</span>}
+                {d.plannedCash > 0 && d.actual === 0 && <span className="cal-cash">CASH</span>}
               </button>
             )
           })}
         </div>
-        <p className="muted small">Tap a day to add what you expect to earn there. <span className="gold">Gold</span> = planned, <span className="good">green</span> = received.</p>
+        <p className="muted small">Tap a day to add what you expect to earn there. These are only estimates: when a session is done, log it yourself with INSERT COIN. <span className="gold">Gold</span> = planned, <span className="good">green</span> = received. CASH = paid in cash{state.settings.cashToSavings ? ', goes straight to Savings' : ''}.</p>
       </Panel>
 
       <Panel title="THIS MONTH" icon="coin">
         <dl className="stats">
           <dt>Received</dt><dd><Money v={sum.earned} className="good" /></dd>
-          <dt>Still planned</dt><dd><Money v={sum.ahead} className="gold" /></dd>
+          <dt>Still planned</dt><dd><Money v={sum.ahead} className="gold" />{sum.aheadCash > 0 && <span className="muted"> (<Money v={sum.aheadCash} /> cash{state.settings.cashToSavings ? ', to Savings' : ''})</span>}</dd>
           <dt>Expected total</dt><dd><Money v={sum.expected} className="big gold" /></dd>
           {sum.missed > 0 && <><dt>Planned but not logged</dt><dd><Money v={sum.missed} className="warn" /></dd></>}
           <dt>Your jars need</dt><dd>≈ <Money v={need} /> a month</dd>
@@ -102,8 +103,11 @@ export function Plan() {
 }
 
 function DayDialog({ day, onClose }: { day: DayPlan; onClose: () => void }) {
-  const { today, update, go, sound } = useApp()
+  const { state, update, sound } = useApp()
   const [raw, setRaw] = useState('')
+  const [account, setAccount] = useState<Account>('card')
+  const toSavings = state.settings.cashToSavings
+  const received = state.transactions.filter((t): t is Extract<Transaction, { type: 'income' }> => t.type === 'income' && t.date === day.date)
   const [note, setNote] = useState('')
   const [repeat, setRepeat] = useState<'once' | 'weekly'>('once')
   const value = parseAmount(raw)
@@ -113,7 +117,7 @@ function DayDialog({ day, onClose }: { day: DayPlan; onClose: () => void }) {
 
   const add = () => {
     if (value <= 0) return
-    update((s) => repeatDates.reduce((st, d) => actions.addSession(st, d, value, note.trim() || undefined), s))
+    update((s) => repeatDates.reduce((st, d) => actions.addSession(st, d, value, note.trim() || undefined, account), s))
     sound('coin')
     setRaw('')
     setNote('')
@@ -121,29 +125,37 @@ function DayDialog({ day, onClose }: { day: DayPlan; onClose: () => void }) {
 
   return (
     <Dialog title={fmtDate(day.date).toUpperCase()} onClose={onClose}>
-      {day.actual > 0 && <p className="good">Received: <Money v={day.actual} /></p>}
+      {received.length > 0 && <div className="tier-title">RECEIVED (LOGGED BY YOU)</div>}
+      {received.map((t) => (
+        <div key={t.id} className="alloc-row">
+          <Icon name="up" size={18} />
+          <span className="grow">{t.note ?? 'Paycheck'}{t.account === 'cash' && <span className="tag">CASH</span>}</span>
+          <Money v={t.amount} className="good" />
+          <button className="btn btn-sm btn-danger" onClick={() => {
+            if (confirm(`Delete this ${formatLei(t.amount)} paycheck? The money comes back out of the jars it was split into.`)) { update((st) => actions.deleteTx(st, t.id)); sound('click') }
+          }}>DEL</button>
+        </div>
+      ))}
+
+      <div className="tier-title">PLANNED (ESTIMATE ONLY)</div>
 
       {day.sessions.length === 0 && <p className="muted">Nothing planned for this day.</p>}
       {day.sessions.map((s) => (
         <div key={s.id} className="alloc-row">
           <Icon name="calendar" size={18} />
-          <span className="grow">{s.note ?? 'Session'}</span>
+          <span className="grow">{s.note ?? 'Session'}{s.account === 'cash' && <span className="tag">CASH</span>}</span>
           <Money v={s.amount} className="gold" />
-          <button className="btn btn-sm btn-ghost" onClick={() => { update((st) => actions.deleteSession(st, s.id)); sound('click') }}>DEL</button>
+          <button className="btn btn-sm btn-danger" onClick={() => { update((st) => actions.deleteSession(st, s.id)); sound('click') }}>DEL</button>
         </div>
       ))}
-
-      {day.planned > 0 && day.actual === 0 && dayNum(day.date) <= dayNum(today) && (
-        <button className="btn btn-go" onClick={() => go({ name: 'coin', amount: day.planned, date: day.date, note: day.sessions.map((s) => s.note).filter(Boolean).join(', ') || undefined })}>
-          IT HAPPENED: SPLIT {formatLei(day.planned)}
-        </button>
-      )}
 
       <div className="tier-title">ADD A SESSION</div>
       <div className="field-row nowrap">
         <input className="amount-in" inputMode="decimal" placeholder="lei" value={raw} onChange={(e) => setRaw(e.target.value)} aria-label="Expected amount" />
         <input className="grow" placeholder="what / who (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
       </div>
+      <Toggle value={account} onChange={setAccount} options={ACCOUNT_OPTIONS} />
+      {account === 'cash' && <p className="muted small">{toSavings ? 'Cash goes straight to Savings, it is not split into jars.' : 'Cash is split into jars like card money (see Options).'}</p>}
       <Toggle value={repeat} onChange={setRepeat} options={[{ v: 'once', label: 'ONLY THIS DAY' }, { v: 'weekly', label: 'EVERY WEEK THIS MONTH' }]} />
       {repeat === 'weekly' && <p className="muted small">Adds it on {repeatDates.length} days: {repeatDates.map((d) => Number(d.slice(8))).join(', ')}.</p>}
 

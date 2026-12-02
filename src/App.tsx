@@ -98,7 +98,7 @@ export default function App() {
           {route.name === 'quests' && <Quests />}
           {route.name === 'jar' && <JarDetail key={route.id} id={route.id} />}
           {route.name === 'edit' && <JarEditor key={route.id ?? 'new'} id={route.id} kind={route.kind} />}
-          {route.name === 'coin' && <InsertCoin key={`${route.date ?? ''}${route.amount ?? ''}`} amount={route.amount} date={route.date} note={route.note} onDone={finishIncome} />}
+          {route.name === 'coin' && <InsertCoin key={`${route.date ?? ''}${route.amount ?? ''}${route.account ?? ''}`} amount={route.amount} date={route.date} note={route.note} account={route.account} onDone={finishIncome} />}
           {route.name === 'plan' && <Plan />}
           {route.name === 'settings' && <Settings />}
         </main>

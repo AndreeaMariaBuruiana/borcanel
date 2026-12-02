@@ -167,8 +167,8 @@ export const actions = {
     }))
     return { ...s, transactions: [...s.transactions, { id: newId(), type: 'spend', jarId, account, amount, date, note }, ...covers] }
   },
-  addSession: (s: AppState, date: ISODate, amount: Bani, note?: string): AppState => ({
-    ...s, sessions: [...s.sessions, { id: newId(), date, amount, note }],
+  addSession: (s: AppState, date: ISODate, amount: Bani, note?: string, account: Account = 'card'): AppState => ({
+    ...s, sessions: [...s.sessions, { id: newId(), date, amount, note, ...(account === 'cash' ? { account } : {}) }],
   }),
   deleteSession: (s: AppState, id: string): AppState => ({ ...s, sessions: s.sessions.filter((x) => x.id !== id) }),
 }

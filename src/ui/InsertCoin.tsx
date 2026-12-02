@@ -15,12 +15,12 @@ const TIERS: { p: Priority; title: string; icon: string }[] = [
 ]
 
 /** Încasare nouă, împărțită automat. Din calendar vine cu suma și data ședinței completate. */
-export function InsertCoin({ amount: initialAmount, date: initialDate, note: initialNote, onDone }: {
-  amount?: Bani; date?: ISODate; note?: string; onDone: (amountLei: number) => void
+export function InsertCoin({ amount: initialAmount, date: initialDate, note: initialNote, account: initialAccount, onDone }: {
+  amount?: Bani; date?: ISODate; note?: string; account?: Account; onDone: (amountLei: number) => void
 }) {
   const { state, statuses, today, update, sound } = useApp()
   const [raw, setRaw] = useState(initialAmount ? String(initialAmount / 100) : '')
-  const [account, setAccount] = useState<Account>('card')
+  const [account, setAccount] = useState<Account>(initialAccount ?? 'card')
   const [currency, setCurrency] = useState<Currency>('RON')
   const [date, setDate] = useState(initialDate ?? today)
   const [note, setNote] = useState(initialNote ?? '')
